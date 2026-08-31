@@ -1,0 +1,58 @@
+{
+  "name": "wxapkg-cli",
+  "version": "1.0.0",
+  "displayName": "wxapkg command-line toolkit",
+  "keywords": [
+    "wxapkg",
+    "unpack",
+    "微信小程序",
+    "微信小游戏",
+    "反编译",
+    "wxapkg-cli"
+  ],
+  "description": "Unified command-line extractor and decompiler for WeChat mini-program packages",
+  "main": "bin/index.js",
+  "license": "GPL-3.0",
+  "engines": {
+    "node": ">=18.0.0"
+  },
+  "scripts": {
+    "start": "node bin/index.js",
+    "run": "node bin/index.js",
+    "check": "tsc --noEmit",
+    "test": "node --import tsx --import tsconfig-paths/register --test test/core.test.ts",
+    "format:check": "prettier --check \"src/**/*.ts\" \"test/**/*.ts\" package.json"
+  },
+  "dependencies": {
+    "@babel/core": "^7.21.3",
+    "chalk": "4.1.2",
+    "commander": "^10.0.0",
+    "crypto-js": "^4.1.1",
+    "css-tree": "^2.3.1",
+    "observable-fns": "^0.6.1",
+    "prettier": "^2.8.5",
+    "threads": "^1.7.0",
+    "tsconfig-paths": "^4.2.0",
+    "tsx": "^4.19.2",
+    "winston": "^3.8.2"
+  },
+  "devDependencies": {
+    "@types/babel__core": "^7.20.0",
+    "@types/babel__traverse": "^7.18.3",
+    "@types/crypto-js": "^4.1.1",
+    "@types/css-tree": "^2.3.1",
+    "@types/node": "^18.14.4",
+    "@types/prettier": "^2.7.2",
+    "typescript": "^5.0.2"
+  },
+  "bin": {
+    "wxapkg": "bin/index.js"
+  },
+  "files": [
+    "bin/",
+    "src/",
+    "package.json",
+    "README.md",
+    "LICENSE"
+  ]
+}

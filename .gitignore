@@ -1,0 +1,24 @@
+# Dependencies
+node_modules/
+
+# Build and tool caches
+dist/
+coverage/
+.cache/
+.tsbuildinfo
+
+# Local output and temporary files
+output/
+decoded/
+*.tmp
+*.log
+*.wxapkg
+*.tgz
+
+# Operating-system metadata
+.DS_Store
+Thumbs.db
+
+# Local editor settings
+.idea/
+.vscode/
