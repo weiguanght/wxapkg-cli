@@ -50,24 +50,21 @@ export class WxmlParser extends BaseParser {
     super(saver)
   }
   async parse(observable: S2Observable<TVSubject>): Promise<void> {
-    let resolve
-    const promise = new Promise<void>((_resolve) => (resolve = _resolve))
-    // 订阅wxml解析器
-    observable.pipe<S2Observable<WxmlParserV3Subject>>(filter((v) => v.WxmlParserV3)).subscribe({
-      next: (value) => {
-        const data = value.WxmlParserV3
-        if (!data) return
-        const { code, json, z } = data
-        const dir = this.dir
-        parseWxml(code, dir, json, z).then((result) => {
-          Object.entries(result).forEach((args) => this.saver.add(...args))
-        })
-      },
-      complete() {
-        resolve && resolve()
-      },
+    return new Promise<void>((resolve, reject) => {
+      let pending = Promise.resolve()
+      observable.pipe<S2Observable<WxmlParserV3Subject>>(filter((v) => v.WxmlParserV3)).subscribe({
+        next: ({ WxmlParserV3: data }) => {
+          pending = pending.then(async () => {
+            const { code, json, z } = data
+            const result = await parseWxml(code, this.dir, json, z)
+            Object.entries(result).forEach((args) => this.saver.add(...args))
+          })
+          pending.catch(reject)
+        },
+        error: reject,
+        complete: () => pending.then(resolve, reject),
+      })
     })
-    return promise
   }
 
   async parseV1() {

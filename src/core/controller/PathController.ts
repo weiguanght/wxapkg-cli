@@ -195,52 +195,19 @@ export class PathController {
   deepListDir(absolute?: boolean, depth?: number): string[]
   deepListDir(arg1?: boolean | number, arg2?: number): string[] {
     if (!this.isDirectory) return []
+    const absolute = typeof arg1 === 'boolean' && arg1
+    const depth = typeof arg1 === 'number' ? arg1 : arg2 ?? Number.MAX_SAFE_INTEGER
+    const root = absolute ? this.abspath : this.path
     const list: string[] = []
-    let absolute: boolean
-    let depth: number
-    const deepPath = absolute ? this.absunixpath : this.unixpath
-    switch (arguments.length) {
-      case 0:
-        absolute = false
-        depth = Number.MAX_SAFE_INTEGER
-        break
-      case 1:
-        if (typeof arg1 === 'boolean') {
-          absolute = arg1
-          depth = Number.MAX_SAFE_INTEGER
-        } else if (typeof arg1 === 'number') {
-          absolute = false
-          depth = arg1 || Number.MAX_SAFE_INTEGER
-        } else {
-          throw new Error('arg1 must be boolean or number')
-        }
-        break
-      case 2:
-        absolute = arg1 as boolean
-        depth = arg2 || Number.MAX_SAFE_INTEGER
+    const pending = [{ dir: root, level: 1 }]
+    while (pending.length) {
+      const { dir, level } = pending.pop()
+      for (const entry of readdirSync(dir, { withFileTypes: true })) {
+        const fullPath = join(dir, entry.name)
+        if (entry.isDirectory() && level < depth) pending.push({ dir: fullPath, level: level + 1 })
+        if (entry.isFile()) list.push(fullPath)
+      }
     }
-    const listFile = (dir: string): void => {
-      readdirSync(dir).forEach((item) => {
-        const fullPath = join(dir, item)
-        if (statSync(fullPath).isDirectory()) {
-          if (depth !== Number.MAX_SAFE_INTEGER) {
-            // 一层不需要往下判断了
-            if (depth === 1) return
-            let prevDeep
-            if (dir === deepPath) prevDeep = 1
-            else {
-              const croppedPath = PathController.make(dir).crop(deepPath).unixpath
-              prevDeep = croppedPath.split('/').length + 1
-            }
-            if (prevDeep >= depth) return
-          }
-          listFile(fullPath)
-        } else {
-          list.push(fullPath)
-        }
-      })
-    }
-    listFile(deepPath)
     return list
   }
 

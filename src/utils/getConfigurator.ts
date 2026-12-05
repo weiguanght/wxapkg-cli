@@ -16,6 +16,7 @@ export function getConfigurator(dev?: boolean): CliConfigurator {
       clearDecompile: true,
       clearSave: true,
       placeholders: true,
+      json: false,
       parse: true,
       depth: 1,
       // output: '',

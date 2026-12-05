@@ -9,11 +9,13 @@ export function checkWxapkg(path: ProduciblePath): boolean
 export function checkWxapkg(buff: Buffer): boolean
 export function checkWxapkg(v: ProduciblePath | Buffer): boolean {
   const buf = (isProduciblePath(v) ? PathController.make(v).readSync() : v) as Buffer
-  return buf.readUInt8(0) === 0xbe && buf.readUInt8(13) === 0xed
+  if (buf.length < 14 || buf[0] !== 0xbe) return false
+  const version = buf.readUInt32BE(1)
+  return version === 0 ? buf[13] === 0xed : version === 1 && buf.length >= 18 && buf[17] === 0xed
 }
 
 function _getWxapkgType(fileList: string[]): WxapkgType {
-  if (fileList.every((filename) => filename.startsWith('WA'))) return WxapkgType.FRAMEWORK
+  if (fileList.length && fileList.every((filename) => filename.startsWith('WA'))) return WxapkgType.FRAMEWORK
   // APP_V1/APP_V4
   if (fileList.includes(WxapkgKeyFile.PAGE_FRAME_HTML)) {
     if (fileList.includes(WxapkgKeyFile.COMMON_APP)) return WxapkgType.APP_V4

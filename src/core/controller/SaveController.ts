@@ -128,23 +128,19 @@ export class SaveController extends BaseLogger {
   async flashDisk() {
     if (SaveController.isSafeMode) return
     this.logger.debug('Flashing disk...')
-    const promiseAll = this.keys
-      .map((path) => {
-        try {
+    const paths = this.keys
+    for (let i = 0; i < paths.length; i += 32) {
+      await Promise.all(
+        paths.slice(i, i + 32).map(async (path) => {
           let buffer = this.pop(path, true)
           if (SaveController.isReFormat && checkSupport(path)) {
             buffer = reformat(path, saveAble2String(buffer))
           }
-          return this.saveFile(path, buffer)
-        } catch (e) {
-          this.logger.error(`Error when saving file ${path}: ${e}`)
-        }
-        return null
-      })
-      .filter(Boolean)
-    await Promise.all(promiseAll)
-    const count = promiseAll.length.toString()
-    count && this.logger.info(`Storage has written ${info(count)} files`)
+          await this.saveFile(path, buffer)
+        }),
+      )
+    }
+    if (paths.length) this.logger.info(`Storage has written ${info(paths.length.toString())} files`)
   }
   find(prefix: string): SaveAbleItem[] {
     const keys = this.fileBucket.keys()

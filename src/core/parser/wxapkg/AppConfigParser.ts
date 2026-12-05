@@ -73,7 +73,8 @@ export class AppConfigParser extends BaseParser {
       const extAppid = config.pop('extAppid')
       const ext = config.pop('ext')
       if (extAppid && ext) {
-        const logPath = dirCtrl.join('ext.json').writeJSONSync({ extEnable: true, extAppid, ext }).logpath
+        save('ext.json', { extEnable: true, extAppid, ext })
+        const logPath = dirCtrl.join('ext.json').logpath
         this.logger.info(`Ext save to ${logPath}`)
       }
       // tabBar

@@ -1,0 +1,1055 @@
+diff --git a/crates/wx-dump-cli/src/commands/ilink.rs b/crates/wx-dump-cli/src/commands/ilink.rs
+index 339869c..e526e53 100644
+--- a/crates/wx-dump-cli/src/commands/ilink.rs
++++ b/crates/wx-dump-cli/src/commands/ilink.rs
+@@ -8,16 +8,16 @@ use std::path::PathBuf;
+ use std::time::{Duration, Instant};
+ 
+ use clap::{Args, Subcommand};
+-use comfy_table::{presets::UTF8_FULL, Cell, ContentArrangement, Table};
++use comfy_table::{Cell, ContentArrangement, Table, presets::UTF8_FULL};
+ use console::style;
+ use wx_dump_remote::{
+     DownloadOptions, DownloadReport, Error as RemoteError, LoginStatus, MiniInfo, RecentItem,
+     Remote,
+ };
+ 
++use crate::Cli;
+ use crate::exit::ExitCode;
+ use crate::output::{ellipsize, emit_failure, emit_success, human_bytes};
+-use crate::Cli;
+ use wx_dump_core::i18n::Key;
+ 
+ /// Remote command group. Exactly one account is ever remembered; a new login replaces it.
+@@ -760,6 +760,7 @@ fn run_download(remote: &Remote, args: &DownloadArgs, cli: &Cli) -> ExitCode {
+     let failed: Vec<String> = report
+         .packages
+         .iter()
++        .chain(report.other_packages.iter())
+         .filter(|package| !package.error.is_empty() && !package.skipped)
+         .map(|package| format!("{}: {}", package.module, package.error))
+         .collect();
+@@ -777,7 +778,7 @@ fn run_download(remote: &Remote, args: &DownloadArgs, cli: &Cli) -> ExitCode {
+                 let status = if package.skipped {
+                     "skipped (resource)".to_owned()
+                 } else if package.error.is_empty() {
+-                    "downloaded".to_owned()
++                    format!("downloaded ({:?})", package.artifact_kind)
+                 } else {
+                     package.error.clone()
+                 };
+@@ -829,12 +830,16 @@ fn run_delete(remote: &Remote, args: &DeleteArgs, cli: &Cli) -> ExitCode {
+ ///
+ /// Returns the project directory, or `None` when nothing could be reconstructed.
+ fn unpack_downloaded(report: &DownloadReport, cli: &Cli, beautify: bool) -> Option<String> {
+-    use wx_dump_core::pipeline::{unpack as run_unpack, Source, UnpackRequest};
++    use wx_dump_core::pipeline::{Source, UnpackRequest, unpack as run_unpack};
+ 
+     let usable: Vec<std::path::PathBuf> = report
+         .packages
+         .iter()
+-        .filter(|package| package.error.is_empty() && !package.saved_path.is_empty())
++        .filter(|package| {
++            package.error.is_empty()
++                && !package.saved_path.is_empty()
++                && package.artifact_kind == Some(wx_dump_remote::artifact::ArtifactKind::Wxapkg)
++        })
+         .map(|package| std::path::PathBuf::from(&package.saved_path))
+         .collect();
+     if usable.is_empty() {
+diff --git a/crates/wx-dump-remote/src/lib.rs b/crates/wx-dump-remote/src/lib.rs
+index ae8e268..b699e40 100644
+--- a/crates/wx-dump-remote/src/lib.rs
++++ b/crates/wx-dump-remote/src/lib.rs
+@@ -28,6 +28,7 @@ use std::collections::HashMap;
+ use std::sync::{Arc, Mutex, OnceLock};
+ 
+ pub mod account;
++pub mod artifact;
+ pub mod challenge;
+ pub mod error;
+ pub mod ilink;
+diff --git a/crates/wx-dump-remote/src/wxa.rs b/crates/wx-dump-remote/src/wxa.rs
+index bffb4c8..4de69b6 100644
+--- a/crates/wx-dump-remote/src/wxa.rs
++++ b/crates/wx-dump-remote/src/wxa.rs
+@@ -13,13 +13,14 @@ use std::collections::HashMap;
+ use std::path::{Path, PathBuf};
+ use std::sync::Mutex;
+ 
++use crate::artifact::{self, ArtifactKind, PluginDependency};
+ use serde::Serialize;
+ 
+ use crate::error::{Error, Result};
+ use crate::ilink::envelope::{self, RequestHeader};
+ use crate::ilink::mmtls::MmtlsChannel;
+ use crate::pb;
+-use crate::session::{hex_encode, Session};
++use crate::session::{Session, hex_encode};
+ 
+ /// Automatic pass-risk throttle table (appid → last trigger timestamp in seconds).
+ #[allow(dead_code)] // kept for callers that enable automatic pass-risk
+@@ -320,6 +321,14 @@ pub struct MiniInfo {
+ /// One package of a download.
+ #[derive(Debug, Clone, Default, PartialEq, Serialize)]
+ pub struct PackageFile {
++    /// Actual owner, including foreign plugin packages.
++    pub appid: String,
++    /// Determined from validated bytes, never just from package_type.
++    pub artifact_kind: Option<ArtifactKind>,
++    pub source_map_count: usize,
++    pub plugin_dependencies: Vec<PluginDependency>,
++    /// Stable public error classification (the message can contain opaque logs).
++    pub error_code: Option<String>,
+     /// Subpackage module name, empty for the main package.
+     pub module: String,
+     /// Package class (widgets, plugins use non-zero).
+@@ -359,8 +368,11 @@ pub struct DownloadReport {
+     pub out_dir: String,
+     /// The packages, downloaded or failed.
+     pub packages: Vec<PackageFile>,
+-    /// Non-host packages (plugins) whose addresses were listed but not fetched.
++    /// Non-host packages (plugins), fetched when all_packages is enabled.
+     pub other_packages: Vec<PackageFile>,
++    pub other_package_duplicates: usize,
++    /// Whether the latest-release attribute inventory was actually available.
++    pub inventory_complete: Option<bool>,
+     /// Subpackage roots the config declared but no address covered.
+     pub missing_sub_packages: Vec<String>,
+     /// Diagnostic lines from the gap-filling passes.
+@@ -706,16 +718,20 @@ impl<'a> Wxa<'a> {
+             }
+             let owner = entry.appid.clone().unwrap_or_default();
+             if !owner.is_empty() && !appid.is_empty() && owner != appid {
+-                report.other_packages.push(PackageFile {
+-                    module: entry.module.clone().unwrap_or_default(),
+-                    package_type: entry.package_type.unwrap_or(0),
+-                    version: entry.version.unwrap_or(0),
+-                    url,
+-                    is_zstd: entry.is_zstd.unwrap_or(false),
+-                    size: entry.size.unwrap_or(0) as u64,
+-                    deferred: entry.field20.unwrap_or(false),
+-                    ..PackageFile::default()
+-                });
++                remember_external(
++                    &mut report,
++                    PackageFile {
++                        appid: owner,
++                        module: entry.module.clone().unwrap_or_default(),
++                        package_type: entry.package_type.unwrap_or(0),
++                        version: entry.version.unwrap_or(0),
++                        url,
++                        is_zstd: entry.is_zstd.unwrap_or(false),
++                        size: entry.size.unwrap_or(0) as u64,
++                        deferred: entry.field20.unwrap_or(false),
++                        ..PackageFile::default()
++                    },
++                );
+                 continue;
+             }
+             let key = (
+@@ -765,6 +781,7 @@ impl<'a> Wxa<'a> {
+         for entry in &ordered {
+             let url = entry.url.clone().unwrap_or_default();
+             let mut package = PackageFile {
++                appid: appid.clone(),
+                 module: entry.module.clone().unwrap_or_default(),
+                 package_type: entry.package_type.unwrap_or(0),
+                 version: entry.version.unwrap_or(0),
+@@ -795,6 +812,12 @@ impl<'a> Wxa<'a> {
+         // Last resort: subpackage roots the main package's config declares.
+         self.fill_from_config(&out_dir, options, &appid, &mut report);
+ 
++        self.fill_external(&out_dir, options, &mut report);
++        if cancelled(options) {
++            return Err(Error::Cancelled);
++        }
++        verify_expected_hashes(&mut report);
++
+         write_manifest(&out_dir, &mut report);
+         Ok(report)
+     }
+@@ -852,6 +875,11 @@ impl<'a> Wxa<'a> {
+             }
+         }
+ 
++        self.fill_external(&out_dir, options, &mut report);
++        if cancelled(options) {
++            return Err(Error::Cancelled);
++        }
++        verify_expected_hashes(&mut report);
+         write_manifest(&out_dir, &mut report);
+         Ok(report)
+     }
+@@ -864,6 +892,7 @@ impl<'a> Wxa<'a> {
+         appid: &str,
+         report: &mut DownloadReport,
+     ) {
++        report.inventory_complete = Some(false);
+         let info = match self.info(appid, &options.username) {
+             Ok(info) => info,
+             Err(err) => {
+@@ -876,6 +905,14 @@ impl<'a> Wxa<'a> {
+         let Some(version_info) = info.attrs.get("WxaAppVersionInfo") else {
+             return;
+         };
++        report.inventory_complete = Some(
++            version_info
++                .get("module_list")
++                .is_some_and(|v| v.is_array())
++                || version_info
++                    .get("widget_list")
++                    .is_some_and(|v| v.is_array()),
++        );
+         let version = version_info
+             .get("AppVersion")
+             .and_then(value::as_u64)
+@@ -942,6 +979,7 @@ impl<'a> Wxa<'a> {
+         for (module, ptype, expected_md5) in candidates {
+             if !matches!(ptype, 4 | 23) && !options.all_packages {
+                 report.packages.push(PackageFile {
++                    appid: appid.to_owned(),
+                     module: norm_module(&module),
+                     package_type: ptype,
+                     version,
+@@ -1017,33 +1055,35 @@ impl<'a> Wxa<'a> {
+                 let fetched = &fetched;
+                 let work = &work;
+                 let resolved = &resolved;
+-                scope.spawn(move || loop {
+-                    let index = {
+-                        let guard = rx.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+-                        guard.recv()
+-                    };
+-                    let Ok(index) = index else { break };
+-                    if cancelled(options) {
+-                        break;
++                scope.spawn(move || {
++                    loop {
++                        let index = {
++                            let guard = rx.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
++                            guard.recv()
++                        };
++                        let Ok(index) = index else { break };
++                        if cancelled(options) {
++                            break;
++                        }
++                        let (module, ptype, expected_md5) = &work[index];
++                        let mut package = resolved[index].clone().unwrap_or_default();
++                        package.module = norm_module(module);
++                        package.package_type = *ptype;
++                        package.version = version;
++                        package.expected_md5 = expected_md5.clone();
++                        let url = package.url.clone();
++                        fetch_into(
++                            &url,
++                            out_dir,
++                            appid,
++                            &mut package,
++                            options.cancel.as_deref(),
++                        );
++                        fetched
++                            .lock()
++                            .unwrap_or_else(|poisoned| poisoned.into_inner())
++                            .push((index, package));
+                     }
+-                    let (module, ptype, expected_md5) = &work[index];
+-                    let mut package = resolved[index].clone().unwrap_or_default();
+-                    package.module = norm_module(module);
+-                    package.package_type = *ptype;
+-                    package.version = version;
+-                    package.expected_md5 = expected_md5.clone();
+-                    let url = package.url.clone();
+-                    fetch_into(
+-                        &url,
+-                        out_dir,
+-                        appid,
+-                        &mut package,
+-                        options.cancel.as_deref(),
+-                    );
+-                    fetched
+-                        .lock()
+-                        .unwrap_or_else(|poisoned| poisoned.into_inner())
+-                        .push((index, package));
+                 });
+             }
+             for index in 0..resolved.len() {
+@@ -1161,6 +1201,82 @@ impl<'a> Wxa<'a> {
+         report.missing_sub_packages.push(module.to_owned());
+     }
+ 
++    /// One batchget round; the caller picks the entry it wants.
++    fn fill_external(
++        &self,
++        out_dir: &Path,
++        options: &DownloadOptions,
++        report: &mut DownloadReport,
++    ) {
++        if !options.all_packages {
++            for package in &mut report.other_packages {
++                package.skipped = true;
++            }
++            return;
++        }
++        let dependencies: Vec<_> = report
++            .packages
++            .iter()
++            .filter(|p| p.error.is_empty())
++            .flat_map(|p| p.plugin_dependencies.clone())
++            .collect();
++        for dependency in dependencies {
++            if let Some(package) = report.other_packages.iter_mut().find(|p| {
++                p.appid == dependency.appid
++                    && p.version == dependency.version
++                    && p.package_type == 6
++                    && is_main_module(&p.module)
++            }) {
++                package.expected_md5 = dependency.md5.clone();
++                continue;
++            }
++            if cancelled(options) {
++                return;
++            }
++            let mut plugin_options = options.clone();
++            plugin_options.appid = dependency.appid.clone();
++            plugin_options.username.clear();
++            plugin_options.version = dependency.version;
++            let mut package = self
++                .batchget(&plugin_options, "", 6, dependency.version, 0)
++                .ok()
++                .and_then(|entries| {
++                    entries
++                        .into_iter()
++                        .find(|p| p.error.is_empty() && !p.url.is_empty())
++                })
++                .unwrap_or_else(|| PackageFile {
++                    error: "no address for declared plugin".to_owned(),
++                    error_code: Some("external_address_missing".to_owned()),
++                    ..PackageFile::default()
++                });
++            package.appid = dependency.appid;
++            package.version = dependency.version;
++            package.package_type = 6;
++            package.expected_md5 = dependency.md5;
++            remember_external(report, package);
++        }
++        for package in &mut report.other_packages {
++            if cancelled(options) {
++                return;
++            }
++            if !artifact::valid_appid(&package.appid) {
++                package.error = "invalid external package owner".to_owned();
++                package.error_code = Some("invalid_owner".to_owned());
++                continue;
++            }
++            let directory = out_dir.join("external").join(&package.appid);
++            if std::fs::create_dir_all(&directory).is_err() {
++                package.error = "cannot create external package directory".to_owned();
++                package.error_code = Some("write_failed".to_owned());
++                continue;
++            }
++            let owner = package.appid.clone();
++            let url = package.url.clone();
++            fetch_into(&url, &directory, &owner, package, options.cancel.as_deref());
++        }
++    }
++
+     /// One batchget round; the caller picks the entry it wants.
+     fn batchget(
+         &self,
+@@ -1204,6 +1320,7 @@ impl<'a> Wxa<'a> {
+             .map(|entry| {
+                 let ret = entry.ret.unwrap_or(-1);
+                 PackageFile {
++                    appid: appid.to_owned(),
+                     module: module.to_owned(),
+                     package_type,
+                     version: entry.field24.unwrap_or(0) as u32,
+@@ -1315,7 +1432,9 @@ impl<'a> Wxa<'a> {
+         }
+         let code = response.code.unwrap_or_default();
+         if code.is_empty() {
+-            return Err(Error::Protocol("js-login returned an empty code".to_owned()));
++            return Err(Error::Protocol(
++                "js-login returned an empty code".to_owned(),
++            ));
+         }
+         Ok(code)
+     }
+@@ -2001,11 +2120,7 @@ fn fix_qbase_headers(json: &str) -> Option<String> {
+         cur = v;
+         changed = true;
+     }
+-    if changed {
+-        Some(cur)
+-    } else {
+-        None
+-    }
++    if changed { Some(cur) } else { None }
+ }
+ 
+ fn fix_wx_app_version(json: &str) -> Option<String> {
+@@ -2031,11 +2146,7 @@ fn fix_wx_app_version(json: &str) -> Option<String> {
+             changed = true;
+         }
+     }
+-    if changed {
+-        Some(cur)
+-    } else {
+-        None
+-    }
++    if changed { Some(cur) } else { None }
+ }
+ 
+ fn fix_sdk_fingerprint(json: &str) -> Option<String> {
+@@ -2073,11 +2184,7 @@ fn fix_sdk_fingerprint(json: &str) -> Option<String> {
+             changed = true;
+         }
+     }
+-    if changed {
+-        Some(cur)
+-    } else {
+-        None
+-    }
++    if changed { Some(cur) } else { None }
+ }
+ 
+ /// Replace one length-delimited field wholesale with `new_bytes`, preserving every other field.
+@@ -2530,6 +2637,50 @@ fn is_main_module(module: &str) -> bool {
+     normalized.is_empty() || normalized.eq_ignore_ascii_case("__APP__")
+ }
+ 
++fn remember_external(report: &mut DownloadReport, package: PackageFile) {
++    if let Some(previous) = report.other_packages.iter_mut().find(|p| {
++        p.appid == package.appid
++            && (norm_module(&p.module) == norm_module(&package.module)
++                || (is_main_module(&p.module) && is_main_module(&package.module)))
++            && p.package_type == package.package_type
++            && p.version == package.version
++    }) {
++        report.other_package_duplicates += 1;
++        if previous.is_zstd && !package.is_zstd {
++            *previous = package;
++        }
++    } else {
++        report.other_packages.push(package);
++    }
++}
++
++fn digest(bytes: &[u8]) -> String {
++    use md5::Digest as _;
++    hex_encode(&md5::Md5::digest(bytes))
++}
++
++fn verify_expected_hashes(report: &mut DownloadReport) {
++    for package in report
++        .packages
++        .iter_mut()
++        .chain(report.other_packages.iter_mut())
++    {
++        if package.expected_md5.is_empty()
++            || package.saved_path.is_empty()
++            || !package.error.is_empty()
++        {
++            continue;
++        }
++        if package.expected_md5.len() != 32
++            || !package.expected_md5.bytes().all(|b| b.is_ascii_hexdigit())
++            || !package.md5.eq_ignore_ascii_case(&package.expected_md5)
++        {
++            package.error = "package MD5 does not match the service inventory".to_owned();
++            package.error_code = Some("md5_mismatch".to_owned());
++        }
++    }
++}
++
+ /// Downloads one URL, decompresses and validates it, and writes it under its stable name.
+ fn fetch_into(
+     url: &str,
+@@ -2540,6 +2691,7 @@ fn fetch_into(
+ ) {
+     if url.is_empty() {
+         package.error = "no download address".to_owned();
++        package.error_code = Some("address_missing".to_owned());
+         return;
+     }
+     // A dropped connection or a truncated body is worth another try before the package is
+@@ -2570,20 +2722,27 @@ fn fetch_into(
+                 } else {
+                     raw
+                 };
+-                match check_wxapkg(&bytes) {
+-                    Ok(()) => break bytes,
++                match artifact::inspect(&bytes, package.package_type, &package.expected_md5) {
++                    Ok(info) => {
++                        package.artifact_kind = Some(info.kind);
++                        package.source_map_count = info.source_map_count;
++                        package.plugin_dependencies = info.plugins;
++                        break bytes;
++                    }
+                     Err(err) if attempt < FETCH_ATTEMPTS => {
+                         let _ = err;
+                         std::thread::sleep(std::time::Duration::from_millis(300 * attempt as u64));
+                     }
+                     Err(err) => {
+                         package.error = err;
++                        package.error_code = Some("unsupported_artifact".to_owned());
+                         return;
+                     }
+                 }
+             }
+             Err(Error::Cancelled) => {
+                 package.error = "cancelled".to_owned();
++                package.error_code = Some("cancelled".to_owned());
+                 return;
+             }
+             Err(err) if attempt < FETCH_ATTEMPTS => {
+@@ -2592,26 +2751,48 @@ fn fetch_into(
+             }
+             Err(err) => {
+                 package.error = format!("download failed after {attempt} attempts: {err}");
++                package.error_code = Some("network_failed".to_owned());
+                 return;
+             }
+         }
+     };
++    let md5 = digest(&bytes);
++    if !package.expected_md5.is_empty() && !md5.eq_ignore_ascii_case(&package.expected_md5) {
++        package.error = "package MD5 does not match the service inventory".to_owned();
++        package.error_code = Some("md5_mismatch".to_owned());
++        return;
++    }
+     let name = package_name(appid, &package.module, package.package_type);
++    let name = match package.artifact_kind {
++        Some(ArtifactKind::SourceMapBundle) => name.replace(".wxapkg", ".sourcemaps.pb"),
++        Some(ArtifactKind::AppConfig) => name.replace(".wxapkg", ".config.pb"),
++        Some(ArtifactKind::ConfigStub) => name.replace(".wxapkg", ".stub"),
++        _ => name,
++    };
+     let path = out_dir.join(name);
+-    if let Err(err) = std::fs::write(&path, &bytes) {
++    use std::io::Write as _;
++    let written = (|| -> std::io::Result<()> {
++        let mut temporary = tempfile::NamedTempFile::new_in(out_dir)?;
++        temporary.write_all(&bytes)?;
++        temporary.persist(&path).map_err(|e| e.error)?;
++        Ok(())
++    })();
++    if let Err(err) = written {
+         package.error = format!("write failed: {err}");
++        package.error_code = Some("write_failed".to_owned());
+         return;
+     }
+-    use md5::Digest as _;
+-    let mut hasher = md5::Md5::new();
+-    hasher.update(&bytes);
+-    package.md5 = hex_encode(&hasher.finalize());
++    package.appid = appid.to_owned();
++    package.md5 = md5;
++    package.error.clear();
++    package.error_code = None;
+     package.size = bytes.len() as u64;
+     package.saved_path = path.display().to_string();
+ }
+ 
+ /// How many times one package body is fetched before it is reported as failed.
+ const FETCH_ATTEMPTS: usize = 3;
++const MAX_ARTIFACT_BYTES: usize = 512 * 1024 * 1024;
+ 
+ /// Plain HTTPS fetch with the downloader's user agent.
+ ///
+@@ -2638,6 +2819,9 @@ fn http_get(url: &str, cancel: Option<&std::sync::atomic::AtomicBool>) -> Result
+             break;
+         }
+         bytes.extend_from_slice(&chunk[..read]);
++        if bytes.len() > MAX_ARTIFACT_BYTES {
++            return Err(Error::Network("response exceeds 512 MiB".to_owned()));
++        }
+     }
+     Ok(bytes)
+ }
+@@ -2656,29 +2840,19 @@ fn zstd_stream_decode(bytes: &[u8]) -> std::result::Result<Vec<u8>, String> {
+     let mut out = Vec::new();
+     zstd::stream::read::Decoder::new(bytes)
+         .map_err(|err| err.to_string())?
++        .take((MAX_ARTIFACT_BYTES + 1) as u64)
+         .read_to_end(&mut out)
+         .map_err(|err| err.to_string())?;
++    if out.len() > MAX_ARTIFACT_BYTES {
++        return Err("decompressed response exceeds 512 MiB".to_owned());
++    }
+     Ok(out)
+ }
+ 
+ /// Validates the standard wxapkg marks.
++#[cfg(test)]
+ fn check_wxapkg(bytes: &[u8]) -> std::result::Result<(), String> {
+-    if bytes.len() < 18 {
+-        return Err(format!("too small to be a wxapkg ({} bytes)", bytes.len()));
+-    }
+-    if bytes[0] != 0xBE {
+-        return Err(format!(
+-            "first mark 0x{:02x}, not a standard wxapkg",
+-            bytes[0]
+-        ));
+-    }
+-    if bytes[13] != 0xED {
+-        return Err(format!(
+-            "last mark 0x{:02x}, not a standard wxapkg",
+-            bytes[13]
+-        ));
+-    }
+-    Ok(())
++    artifact::check_wxapkg(bytes)
+ }
+ 
+ /// Stable package file name: `{appid}[_{module}][_t{type}].wxapkg`.
+@@ -3122,6 +3296,82 @@ mod tests {
+         pkg[0] = 0x00;
+         assert!(check_wxapkg(&pkg).is_err());
+         assert!(check_wxapkg(&[0xBE]).is_err());
++        let mut v1 = vec![0u8; 22];
++        v1[0] = 0xbe;
++        v1[1..5].copy_from_slice(&1u32.to_be_bytes());
++        v1[17] = 0xed;
++        assert!(check_wxapkg(&v1).is_ok());
++        v1[17] = 0;
++        v1[13] = 0xed;
++        assert!(check_wxapkg(&v1).is_err());
++    }
++
++    #[test]
++    fn foreign_packages_deduplicate_by_owner_module_type_and_version() {
++        let mut report = DownloadReport::default();
++        let make = |owner: &str, version, is_zstd| PackageFile {
++            appid: owner.to_owned(),
++            module: "/plugin/".to_owned(),
++            package_type: 6,
++            version,
++            is_zstd,
++            ..PackageFile::default()
++        };
++        remember_external(&mut report, make("wx0123456789abcdef", 7, true));
++        remember_external(&mut report, make("wx0123456789abcdef", 7, false));
++        remember_external(&mut report, make("wx0123456789abcdef", 8, false));
++        remember_external(&mut report, make("wx1111111111111111", 7, false));
++        assert_eq!(report.other_packages.len(), 3);
++        assert_eq!(report.other_package_duplicates, 1);
++        assert!(!report.other_packages[0].is_zstd);
++    }
++
++    #[test]
++    fn known_empty_stubs_are_saved_atomically_and_md5_mismatches_are_failures() {
++        use std::io::{Read, Write};
++        let serve = |body: Vec<u8>| {
++            let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
++            let url = format!("http://{}/artifact", listener.local_addr().unwrap());
++            let worker = std::thread::spawn(move || {
++                let (mut stream, _) = listener.accept().unwrap();
++                stream.read(&mut [0u8; 4096]).unwrap();
++                write!(
++                    stream,
++                    "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
++                    body.len()
++                )
++                .unwrap();
++                stream.write_all(&body).unwrap();
++            });
++            (url, worker)
++        };
++        let dir = tempfile::tempdir().unwrap();
++        let (url, worker) = serve(vec![]);
++        let mut stub = PackageFile {
++            package_type: 28,
++            expected_md5: "d41d8cd98f00b204e9800998ecf8427e".to_owned(),
++            ..PackageFile::default()
++        };
++        fetch_into(&url, dir.path(), "wx0123456789abcdef", &mut stub, None);
++        worker.join().unwrap();
++        assert_eq!(stub.artifact_kind, Some(ArtifactKind::ConfigStub));
++        assert!(stub.error.is_empty());
++        assert!(stub.saved_path.ends_with(".stub"));
++        assert_eq!(std::fs::read(&stub.saved_path).unwrap().len(), 0);
++        let mut data = vec![0u8; 18];
++        data[0] = 0xbe;
++        data[13] = 0xed;
++        let (url, worker) = serve(data);
++        let mut bad = PackageFile {
++            package_type: 4,
++            expected_md5: "00000000000000000000000000000000".to_owned(),
++            ..PackageFile::default()
++        };
++        fetch_into(&url, dir.path(), "wx0123456789abcdef", &mut bad, None);
++        worker.join().unwrap();
++        assert_eq!(bad.error_code.as_deref(), Some("md5_mismatch"));
++        assert!(bad.saved_path.is_empty());
++        assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 1);
+     }
+ 
+     #[test]
+diff --git a/docs/cli.md b/docs/cli.md
+index 74b42e1..c752af0 100644
+--- a/docs/cli.md
++++ b/docs/cli.md
+@@ -184,7 +184,15 @@ wx-dump login check-qr --session <session>   # → waiting/scanned/confirmed/…
+ type 0/22 是资源全量包，实测会包含同一程序的 `app-service.js`、页面，以及按需加载的
+ `chunk_*.appservice.js` / `chunk_*.webview.js`（某样本：代码包 56.0 MiB，全量 154.5 MiB，
+ 2.76 倍）。不下载它们不影响打开与还原；只有需要分析动态 chunk / 静态资源时才加
+-`--all-packages`。type 8/15/28 是 0 字节的配置桩。
++`--all-packages`。不能仅凭 type 8/15/28 把条目视为 0 字节配置桩：当前实测 type 8 是
++protobuf Source Map 容器，type 28 是 protobuf 应用配置（包含已声明插件）。组件校验
++实际结构及清单提供的 MD5 后，分别保存为 `.sourcemaps.pb` / `.config.pb`；空配置桩
++只有在响应确实为空且清单提供空内容 MD5 时才接受为 `.stub`。未知格式仍明确失败。
++
++全量模式会按所属 AppID / 模块 / 类型 / 版本去重外部插件，优先普通传输变体，补取
++配置已声明但预获取清单遗漏的插件地址，并保存到 `external/<插件AppID>/`。
++JSON 额外提供 `artifact_kind`、`error_code`、所属 `appid`、`source_map_count`、
++`plugin_dependencies`、`other_package_duplicates` 及 `inventory_complete`。
+ 
+ ## 环境变量
+ 
+diff --git a/crates/wx-dump-remote/src/artifact.rs b/crates/wx-dump-remote/src/artifact.rs
+new file mode 100644
+index 0000000..1278cc0
+--- /dev/null
++++ b/crates/wx-dump-remote/src/artifact.rs
+@@ -0,0 +1,339 @@
++// WeChat: RSCompanyCEO
++// Telegram: ryf5584
++// GitHub: https://github.com/ryf5584
++
++//! Strict readers for observed platform artifacts. A type number alone is not
++//! evidence that an unsuccessful response is a harmless configuration stub.
++use serde::Serialize;
++
++#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
++#[serde(rename_all = "snake_case")]
++pub enum ArtifactKind {
++    Wxapkg,
++    SourceMapBundle,
++    AppConfig,
++    ConfigStub,
++}
++
++#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
++pub struct PluginDependency {
++    pub appid: String,
++    pub version: u32,
++    pub md5: String,
++    pub namespace: String,
++}
++
++#[derive(Debug)]
++pub struct ArtifactInfo {
++    pub kind: ArtifactKind,
++    pub source_map_count: usize,
++    pub plugins: Vec<PluginDependency>,
++}
++
++#[derive(Debug)]
++enum Value<'a> {
++    Bytes(&'a [u8]),
++    Integer(u64),
++    Fixed,
++}
++
++fn varint(bytes: &[u8], offset: &mut usize) -> Result<u64, String> {
++    let mut value = 0u64;
++    for index in 0..10 {
++        let byte = *bytes.get(*offset).ok_or("truncated protobuf varint")?;
++        *offset += 1;
++        if index == 9 && byte > 1 {
++            return Err("overflowing protobuf varint".to_owned());
++        }
++        value |= u64::from(byte & 127) << (index * 7);
++        if byte < 128 {
++            return Ok(value);
++        }
++    }
++    Err("overflowing protobuf varint".to_owned())
++}
++
++fn fields(bytes: &[u8]) -> Result<Vec<(u32, Value<'_>)>, String> {
++    let mut offset = 0;
++    let mut result = Vec::new();
++    while offset < bytes.len() {
++        if result.len() >= 100_000 {
++            return Err("too many protobuf fields".to_owned());
++        }
++        let tag = varint(bytes, &mut offset)?;
++        let number = tag >> 3;
++        if number == 0 || number > 0x1fff_ffff {
++            return Err("invalid protobuf field number".to_owned());
++        }
++        let value = match tag & 7 {
++            0 => Value::Integer(varint(bytes, &mut offset)?),
++            2 => {
++                let size = usize::try_from(varint(bytes, &mut offset)?)
++                    .map_err(|_| "protobuf length overflow")?;
++                let end = offset.checked_add(size).ok_or("protobuf length overflow")?;
++                let data = bytes.get(offset..end).ok_or("truncated protobuf field")?;
++                offset = end;
++                Value::Bytes(data)
++            }
++            wire @ (1 | 5) => {
++                let end = offset + if wire == 1 { 8 } else { 4 };
++                bytes.get(offset..end).ok_or("truncated protobuf field")?;
++                offset = end;
++                Value::Fixed
++            }
++            _ => return Err("unsupported protobuf wire type".to_owned()),
++        };
++        result.push((number as u32, value));
++    }
++    Ok(result)
++}
++
++fn one_bytes<'a>(fields: &[(u32, Value<'a>)], number: u32) -> Result<&'a [u8], String> {
++    let mut values = fields.iter().filter(|(n, _)| *n == number);
++    let value = match values.next() {
++        Some((_, Value::Bytes(value))) => *value,
++        _ => return Err("missing or mistyped protobuf field".to_owned()),
++    };
++    if values.next().is_some() {
++        return Err("duplicate singular protobuf field".to_owned());
++    }
++    Ok(value)
++}
++fn text(bytes: &[u8]) -> Result<&str, String> {
++    std::str::from_utf8(bytes).map_err(|_| "invalid protobuf UTF-8".to_owned())
++}
++pub fn valid_appid(value: &str) -> bool {
++    value.len() == 18
++        && value.starts_with("wx")
++        && value[2..].bytes().all(|byte| byte.is_ascii_hexdigit())
++}
++fn safe_path(value: &str) -> bool {
++    !value.is_empty()
++        && value.len() <= 4096
++        && !value.starts_with("//")
++        && value.trim_start_matches('/').split('/').all(|part| {
++            !part.is_empty()
++                && part != "."
++                && part != ".."
++                && !part.ends_with(['.', ' '])
++                && !part.bytes().any(|b| b < 32 || b"\\:*?\"<>|".contains(&b))
++        })
++}
++
++pub fn check_wxapkg(bytes: &[u8]) -> Result<(), String> {
++    if bytes.len() < 18 || bytes[0] != 0xbe {
++        return Err("invalid wxapkg header".to_owned());
++    }
++    let version = u32::from_be_bytes(bytes[1..5].try_into().unwrap());
++    let marker = match version {
++        0 => 13,
++        1 if bytes.len() >= 22 => 17,
++        _ => return Err("unsupported or truncated wxapkg header".to_owned()),
++    };
++    if bytes[marker] != 0xed {
++        return Err("invalid wxapkg end marker".to_owned());
++    }
++    Ok(())
++}
++
++fn source_maps(bytes: &[u8]) -> Result<usize, String> {
++    if bytes.len() > 128 * 1024 * 1024 {
++        return Err("source map bundle exceeds 128 MiB".to_owned());
++    }
++    let outer = fields(bytes)?;
++    if outer.is_empty() {
++        return Err("empty source map bundle".to_owned());
++    }
++    for (number, value) in &outer {
++        let Value::Bytes(data) = value else {
++            return Err("invalid source map bundle field".to_owned());
++        };
++        if *number != 1 {
++            return Err("unknown source map bundle field".to_owned());
++        }
++        let item = fields(data)?;
++        if item.len() != 3 {
++            return Err("invalid source map record".to_owned());
++        }
++        let module = text(one_bytes(&item, 1)?)?;
++        let file = text(one_bytes(&item, 2)?)?;
++        if !safe_path(module.trim_matches('/')) || !safe_path(file) || !file.ends_with(".map") {
++            return Err("unsafe source map path".to_owned());
++        }
++        let json: serde_json::Value =
++            serde_json::from_slice(one_bytes(&item, 3)?).map_err(|_| "invalid source map JSON")?;
++        let sources = json.get("sources").and_then(|v| v.as_array());
++        if json.get("version").and_then(|v| v.as_u64()) != Some(3)
++            || !json.get("mappings").is_some_and(|v| v.is_string())
++            || !sources.is_some_and(|items| items.iter().all(|v| v.is_string()))
++        {
++            return Err("unsupported source map shape".to_owned());
++        }
++        if let Some(content) = json.get("sourcesContent") {
++            if !content.as_array().is_some_and(|items| {
++                items.len() == sources.unwrap().len()
++                    && items.iter().all(|v| v.is_null() || v.is_string())
++            }) {
++                return Err("invalid source map sourcesContent".to_owned());
++            }
++        }
++    }
++    Ok(outer.len())
++}
++
++fn plugin(bytes: &[u8]) -> Result<PluginDependency, String> {
++    let fields = fields(bytes)?;
++    let appid = text(one_bytes(&fields, 1)?)?.to_owned();
++    let version = match fields.iter().find(|(n, _)| *n == 3) {
++        Some((_, Value::Integer(value))) => {
++            u32::try_from(*value).map_err(|_| "plugin version overflow")?
++        }
++        _ => return Err("invalid plugin version".to_owned()),
++    };
++    let md5 = text(one_bytes(&fields, 6)?)?.to_owned();
++    let namespace = text(one_bytes(&fields, 9)?)?.trim_matches('/').to_owned();
++    if !valid_appid(&appid)
++        || md5.len() != 32
++        || !md5.bytes().all(|byte| byte.is_ascii_hexdigit())
++        || namespace != format!("__plugin__/{appid}")
++    {
++        return Err("invalid declared plugin identity".to_owned());
++    }
++    Ok(PluginDependency {
++        appid,
++        version,
++        md5,
++        namespace,
++    })
++}
++fn app_config(bytes: &[u8]) -> Result<Vec<PluginDependency>, String> {
++    if bytes.len() > 1024 * 1024 {
++        return Err("platform configuration exceeds 1 MiB".to_owned());
++    }
++    let fields = fields(bytes)?;
++    if !matches!(
++        text(one_bytes(&fields, 1)?)?,
++        "portrait" | "landscape" | "auto"
++    ) {
++        return Err("unsupported platform configuration shape".to_owned());
++    }
++    let mut plugins = Vec::new();
++    for (number, value) in fields {
++        // Field 2 is a runtime registry, not the application's dependency list.
++        if number == 23 {
++            let Value::Bytes(data) = value else {
++                return Err("invalid declared plugin field".to_owned());
++            };
++            let dependency = plugin(data)?;
++            if !plugins.contains(&dependency) {
++                plugins.push(dependency);
++            }
++        }
++    }
++    Ok(plugins)
++}
++
++pub fn inspect(
++    bytes: &[u8],
++    package_type: u32,
++    expected_md5: &str,
++) -> Result<ArtifactInfo, String> {
++    let mut info = ArtifactInfo {
++        kind: ArtifactKind::Wxapkg,
++        source_map_count: 0,
++        plugins: Vec::new(),
++    };
++    if bytes.first() == Some(&0xbe) {
++        check_wxapkg(bytes)?;
++        return Ok(info);
++    }
++    if bytes.is_empty()
++        && matches!(package_type, 8 | 15 | 28)
++        && expected_md5.eq_ignore_ascii_case("d41d8cd98f00b204e9800998ecf8427e")
++    {
++        info.kind = ArtifactKind::ConfigStub;
++    } else if package_type == 8 {
++        info.source_map_count = source_maps(bytes)?;
++        info.kind = ArtifactKind::SourceMapBundle;
++    } else if package_type == 28 {
++        info.plugins = app_config(bytes)?;
++        info.kind = ArtifactKind::AppConfig;
++    } else {
++        return Err("unsupported non-wxapkg artifact".to_owned());
++    }
++    Ok(info)
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++    fn blob(number: u8, value: &[u8]) -> Vec<u8> {
++        assert!(value.len() < 128);
++        let tag = u16::from(number) << 3 | 2;
++        let mut header = if tag < 128 {
++            vec![tag as u8]
++        } else {
++            vec![(tag as u8 & 127) | 128, (tag >> 7) as u8]
++        };
++        header.push(value.len() as u8);
++        [header, value.to_vec()].concat()
++    }
++    #[test]
++    fn maps_are_validated_and_not_inferred_from_the_type() {
++        let map = br#"{"version":3,"sources":["a.js"],"mappings":"","sourcesContent":["x"]}"#;
++        let make = |path: &[u8], data: &[u8]| {
++            blob(
++                1,
++                &[blob(1, b"__APP__"), blob(2, path), blob(3, data)].concat(),
++            )
++        };
++        assert_eq!(
++            inspect(&make(b"/__APP__/game.js.map", map), 8, "")
++                .unwrap()
++                .kind,
++            ArtifactKind::SourceMapBundle
++        );
++        assert!(inspect(&make(b"/../escape.map", map), 8, "").is_err());
++        assert!(inspect(&make(b"/game.js.map", b"{}"), 8, "").is_err());
++        assert!(inspect(&make(b"/game.js.map", map), 4, "").is_err());
++    }
++    #[test]
++    fn only_declared_plugins_are_dependencies() {
++        let dependency = [
++            blob(1, b"wx0123456789abcdef"),
++            vec![24, 6],
++            blob(6, b"0123456789abcdef0123456789abcdef"),
++            blob(9, b"__plugin__/wx0123456789abcdef"),
++        ]
++        .concat();
++        let config = [
++            blob(1, b"portrait"),
++            blob(2, &dependency),
++            blob(23, &dependency),
++        ]
++        .concat();
++        let info = inspect(&config, 28, "").unwrap();
++        assert_eq!(info.kind, ArtifactKind::AppConfig);
++        assert_eq!(info.plugins.len(), 1);
++        assert_eq!(info.plugins[0].version, 6);
++        assert!(inspect(&blob(1, b"not-a-config"), 28, "").is_err());
++    }
++    #[test]
++    fn empty_stubs_need_the_expected_empty_hash() {
++        assert_eq!(
++            inspect(&[], 28, "d41d8cd98f00b204e9800998ecf8427e")
++                .unwrap()
++                .kind,
++            ArtifactKind::ConfigStub
++        );
++        assert!(inspect(&[], 28, "").is_err());
++        assert!(inspect(&[], 4, "d41d8cd98f00b204e9800998ecf8427e").is_err());
++        assert!(inspect(b"<html>error</html>", 28, "").is_err());
++    }
++    #[test]
++    fn malformed_protobuf_is_rejected() {
++        for data in [vec![10, 5, 1], vec![0], vec![11], vec![128; 11], vec![9, 0]] {
++            assert!(fields(&data).is_err());
++        }
++    }
++}

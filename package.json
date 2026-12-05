@@ -17,10 +17,13 @@
     "node": ">=18.0.0"
   },
   "scripts": {
-    "start": "node bin/index.js",
-    "run": "node bin/index.js",
+    "build": "esbuild src/index.ts --bundle --platform=node --target=node18 --packages=external --outfile=dist/index.js",
+    "prepare": "npm run build",
+    "start": "node -r tsx/cjs -r tsconfig-paths/register src/index.ts",
+    "run": "node -r tsx/cjs -r tsconfig-paths/register src/index.ts",
     "check": "tsc --noEmit",
-    "test": "node --import tsx --import tsconfig-paths/register --test test/core.test.ts",
+    "pretest": "npm run build",
+    "test": "node -r tsx/cjs -r tsconfig-paths/register --test test/core.test.ts test/cli.test.ts test/downloader.test.ts",
     "format:check": "prettier --check \"src/**/*.ts\" \"test/**/*.ts\" package.json"
   },
   "dependencies": {
@@ -32,8 +35,6 @@
     "observable-fns": "^0.6.1",
     "prettier": "^2.8.5",
     "threads": "^1.7.0",
-    "tsconfig-paths": "^4.2.0",
-    "tsx": "^4.19.2",
     "winston": "^3.8.2"
   },
   "devDependencies": {
@@ -43,6 +44,9 @@
     "@types/css-tree": "^2.3.1",
     "@types/node": "^18.14.4",
     "@types/prettier": "^2.7.2",
+    "esbuild": "^0.28.2",
+    "tsconfig-paths": "^4.2.0",
+    "tsx": "^4.19.2",
     "typescript": "^5.0.2"
   },
   "bin": {
@@ -50,7 +54,8 @@
   },
   "files": [
     "bin/",
-    "src/",
+    "dist/",
+    "patches/",
     "package.json",
     "README.md",
     "LICENSE"

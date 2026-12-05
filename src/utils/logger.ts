@@ -25,7 +25,14 @@ export function getLogger(name?: string, level?: LoggerLevel): Logger {
       colorize({ all: true }),
     ),
     defaultMeta: { scope: name || 'Core' },
-    transports: [new transports.Console({ stderrLevels: ['error'] })],
+    // Keep stdout available for machine-readable command results. In normal
+    // mode preserve the historical stream behavior; JSON mode sends every
+    // diagnostic to stderr so stdout is a clean JSON document.
+    transports: [
+      new transports.Console({
+        stderrLevels: getConfig('WXJson') ? ['error', 'warn', 'info', 'debug'] : ['error'],
+      }),
+    ],
   })
 }
 export class BaseLogger {

@@ -6,7 +6,7 @@ export const outputConfig: OutputConfiguration = {
     process.stdout.write(green(str))
   },
   writeErr(str: string) {
-    process.stdout.write(yellow(str))
+    process.stderr.write(yellow(str))
   },
   outputError(str: string, write) {
     write(red(str))

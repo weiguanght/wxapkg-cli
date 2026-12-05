@@ -1,6 +1,5 @@
 import { strict as assert } from 'node:assert'
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { existsSync, mkdirSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import test from 'node:test'
 import { initializeConfig } from '../src/core/controller/ConfigController'
@@ -8,6 +7,9 @@ import { WxapkgExtractor, normalizeWxapkgPath } from '../src/core/extractor/Wxap
 import { WxapkgType } from '../src/enum'
 import { Saver } from '../src/utils/classes/Saver'
 import { flashDisk } from '../src/core/controller/SaveController'
+import { makePackage, withWorkspace } from './fixtures'
+import { generateMissingProjectFiles } from '../src/utils/placeholders'
+import { readGameCache } from '../src/core/extractor/GameCacheExtractor'
 
 initializeConfig({
   global: { logLevel: 'error', command: 'unpack' },
@@ -22,48 +24,33 @@ initializeConfig({
   },
 })
 
-type FixtureEntry = { name: string; data: Buffer }
-
-function makePackage(entries: FixtureEntry[]): Buffer {
-  const indexLength = 4 + entries.reduce((length, entry) => length + 12 + Buffer.byteLength(entry.name), 0)
-  const dataStart = 14 + indexLength
-  const index = Buffer.alloc(indexLength)
-  const data = Buffer.concat(entries.map((entry) => entry.data))
-  let indexOffset = 0
-  let dataOffset = dataStart
-  index.writeUInt32BE(entries.length, indexOffset)
-  indexOffset += 4
-  for (const entry of entries) {
-    const nameBuffer = Buffer.from(entry.name)
-    index.writeUInt32BE(nameBuffer.length, indexOffset)
-    indexOffset += 4
-    nameBuffer.copy(index, indexOffset)
-    indexOffset += nameBuffer.length
-    index.writeUInt32BE(dataOffset, indexOffset)
-    index.writeUInt32BE(entry.data.length, indexOffset + 4)
-    indexOffset += 8
-    dataOffset += entry.data.length
-  }
-
-  const header = Buffer.alloc(14)
-  header[0] = 0xbe
-  header.writeUInt32BE(0, 1)
-  header.writeUInt32BE(indexLength, 5)
-  header.writeUInt32BE(data.length, 9)
-  header[13] = 0xed
-  return Buffer.concat([header, index, data])
-}
-
 test('normalizes archive paths and rejects escape paths', () => {
   assert.equal(normalizeWxapkgPath('/pages/./index.js'), 'pages/index.js')
-  for (const unsafePath of ['../outside.js', '..\\outside.js', '//tmp/outside.js', 'C:\\outside.js', '']) {
+  for (const unsafePath of [
+    '../outside.js',
+    '..\\outside.js',
+    '//tmp/outside.js',
+    'C:\\outside.js',
+    'pages/con.txt',
+    'trailing. ',
+    '',
+  ]) {
     assert.throws(() => normalizeWxapkgPath(unsafePath), /Unsafe path|Empty path/)
   }
 })
 
-test('extracts a valid package through the string constructor', async () => {
-  const root = mkdtempSync(join(tmpdir(), 'wxapkg-cli-'))
-  try {
+test('generates only safe, missing project files', () =>
+  withWorkspace((root) => {
+    const output = join(root, 'output')
+    mkdirSync(output)
+    writeFileSync(join(output, 'app.json'), JSON.stringify({ pages: ['../outside', 'pages/home'] }))
+    assert.equal(generateMissingProjectFiles(output), 4)
+    assert.equal(readFileSync(join(output, 'pages/home.js'), 'utf8'), 'Page({ data: {} })\n')
+    assert.equal(existsSync(join(root, 'outside.js')), false)
+  }))
+
+test('extracts a valid package through the string constructor', () =>
+  withWorkspace(async (root) => {
     const packagePath = join(root, 'fixture.WXAPKG')
     const packageBuffer = makePackage([
       { name: '/page-frame.js', data: Buffer.from('page-frame') },
@@ -79,18 +66,104 @@ test('extracts a valid package through the string constructor', async () => {
     assert.equal(extractor.type, WxapkgType.APP_V2)
     assert.equal(readFileSync(join(root, 'fixture', 'app-service.js'), 'utf8'), 'app-service')
     assert.equal(readFileSync(join(root, 'fixture', 'app-wxss.js'), 'utf8'), 'app-wxss')
-  } finally {
-    rmSync(root, { recursive: true, force: true })
-  }
-})
+  }))
 
-test('does not merge relative files outside the saver base directory', () => {
-  const root = mkdtempSync(join(tmpdir(), 'wxapkg-cli-saver-'))
-  try {
+test('recognizes framework packages without extracting their runtime files', () =>
+  withWorkspace(async (root) => {
+    const packagePath = join(root, 'framework.wxapkg')
+    writeFileSync(
+      packagePath,
+      makePackage([
+        { name: '/WAService.js', data: Buffer.from('service') },
+        { name: '/WAWebview.js', data: Buffer.from('webview') },
+      ]),
+    )
+    const extractor = new WxapkgExtractor(packagePath)
+    extractor.extract(true)
+    await flashDisk()
+    assert.equal(extractor.type, WxapkgType.FRAMEWORK)
+    assert.equal(existsSync(join(root, 'framework')), false)
+  }))
+
+test('does not merge relative files outside the saver base directory', () =>
+  withWorkspace((root) => {
     const saver = new Saver(join(root, 'output'))
     saver.add('../outside.txt', Buffer.from('blocked'))
     assert.throws(() => saver.merge(), /outside base directory/)
-  } finally {
-    rmSync(root, { recursive: true, force: true })
-  }
-})
+  }))
+
+test('maps Cocos cache files and already-unzipped bundle directories back to resource paths', () =>
+  withWorkspace((root) => {
+    const cache = join(root, 'gamecaches')
+    mkdirSync(join(cache, 'battle/123/res/import'), { recursive: true })
+    writeFileSync(join(cache, 'battle/config.json'), '{}')
+    writeFileSync(join(cache, 'battle/123/res/import/asset.json'), 'data')
+    writeFileSync(
+      join(cache, 'cacheList.json'),
+      '\uFEFF' +
+        JSON.stringify({
+          version: '1.0',
+          files: {
+            'https://cdn.example.com/build/remote/battle/config.json?version=1': {
+              url: 'wxfile://usr/gamecaches/battle/config.json',
+              bundle: 'battle',
+            },
+            'https://cdn.example.com/build/remote/battle/res.zip': {
+              url: 'C:\\original\\usr\\gamecaches\\battle\\123',
+              bundle: 'battle',
+            },
+            'https://cdn.example.com/build/remote/battle/duplicate.json': {
+              url: 'battle/config.json',
+              bundle: 'battle',
+            },
+          },
+        }),
+    )
+    const result = readGameCache(cache)
+    assert.equal(result.entryCount, 3)
+    assert.equal(result.skippedEntries, 0)
+    assert.deepEqual(
+      result.files.map((file) => file.path),
+      ['remote/battle/config.json', 'remote/battle/duplicate.json', 'remote/battle/res/import/asset.json'],
+    )
+  }))
+
+test('preserves raw cache paths when no cacheList.json exists', () =>
+  withWorkspace((root) => {
+    const cache = join(root, 'gamecaches')
+    mkdirSync(join(cache, 'battle'), { recursive: true })
+    writeFileSync(join(cache, 'battle/123.png'), Buffer.from([0, 1, 2]))
+    const result = readGameCache(cache)
+    assert.equal(result.indexPath, null)
+    assert.equal(result.files[0].path, 'gamecaches/battle/123.png')
+    assert.equal(result.files[0].size, 3)
+  }))
+
+test('skips missing, malformed, traversal and symlink cache entries while keeping valid resources', () =>
+  withWorkspace((root) => {
+    const cache = join(root, 'gamecaches')
+    mkdirSync(cache)
+    writeFileSync(join(cache, '123.bin'), 'valid')
+    writeFileSync(join(root, 'outside.bin'), 'private')
+    symlinkSync(join(root, 'outside.bin'), join(cache, 'link.bin'))
+    writeFileSync(
+      join(cache, 'cacheList.json'),
+      JSON.stringify({
+        files: {
+          'https://cdn.example.com/remote/battle/valid.bin': { url: 'gamecaches/123.bin' },
+          'https://cdn.example.com/remote/battle/missing.bin': { url: 'wxfile://usr/gamecaches/missing.bin' },
+          'https://cdn.example.com/remote/battle/outside.bin': { url: '../outside.bin' },
+          'https://cdn.example.com/remote/battle/%2e%2e/escape.bin': { url: '123.bin' },
+          'https://cdn.example.com/remote/battle/%00invalid.bin': { url: '123.bin' },
+          'https://cdn.example.com/remote/battle/link.bin': { url: 'link.bin' },
+          'https://cdn.example.com/remote/battle/invalid.bin': null,
+        },
+      }),
+    )
+    const result = readGameCache(cache)
+    assert.equal(result.skippedEntries, 6)
+    assert.deepEqual(
+      result.files.map((file) => file.path),
+      ['remote/battle/valid.bin'],
+    )
+  }))

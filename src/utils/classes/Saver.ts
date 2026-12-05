@@ -3,7 +3,8 @@ import { BaseLogger } from '@utils/logger'
 import { BaseError } from '@utils/exceptions'
 import { getSaveController, SaveAble, SaveController } from '@core/controller/SaveController'
 import { isWorkerRuntime } from '@utils/isWorkerRuntime'
-import { isAbsolute, relative, sep } from 'node:path'
+import { relative } from 'node:path'
+import { isWithin } from '@utils/outputPaths'
 
 export class SavingError extends BaseError {}
 interface SaverItem {
@@ -14,7 +15,7 @@ export class Saver extends BaseLogger {
   private baseDir: PathController
   private saveList: SaverItem[]
   private readonly saveCtrl: SaveController
-  constructor(baseDir?: ProduciblePath) {
+  constructor(baseDir?: ProduciblePath, private readonly restrictToBase = false) {
     if (isWorkerRuntime()) throw Error(`Saver cannot run on Worker!`)
     super()
     this.saveList = []
@@ -30,7 +31,9 @@ export class Saver extends BaseLogger {
 
   add(path: ProduciblePath, buffer: SaveAble, force?: boolean): this {
     const ctrl = PathController.make(path)
-    if (ctrl.isAbs) {
+    if (this.restrictToBase) {
+      this.saveList.push({ path, buffer })
+    } else if (ctrl.isAbs) {
       this.saveCtrl.set(ctrl.path, buffer)
     } else if (force) {
       this.saveCtrl.set(ctrl.abspath, buffer)
@@ -49,16 +52,10 @@ export class Saver extends BaseLogger {
     this.saveList.forEach((item) => {
       const { path, buffer } = item
       const pCtrl = PathController.make(path)
-      let target = pCtrl
-      if (!pCtrl.isAbs) {
-        if (!this.baseDir) SavingError.throw(`BaseDir is not a directory!`)
-        target = this.baseDir.join(pCtrl.path)
-        const basePath = this.baseDir.abspath
-        const targetPath = target.abspath
-        const targetRelative = relative(basePath, targetPath)
-        if (isAbsolute(targetRelative) || targetRelative === '..' || targetRelative.startsWith(`..${sep}`)) {
-          SavingError.throw(`Refusing to save outside base directory: ${pCtrl.path}`)
-        }
+      const target = pCtrl.isAbs ? pCtrl : this.baseDir.join(pCtrl.path)
+      const basePath = this.baseDir.abspath
+      if (!isWithin(basePath, target.abspath) || !relative(basePath, target.abspath)) {
+        SavingError.throw(`Refusing to save outside base directory: ${pCtrl.path}`)
       }
       this.saveCtrl.set(target.abspath, buffer)
     })

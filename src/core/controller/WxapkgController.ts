@@ -16,6 +16,11 @@ import { getWccVersion } from '@utils/getWccVersion'
 import { Observable } from 'observable-fns'
 import { flashDisk, getSaveController, saveAble2String } from '@core/controller/SaveController'
 import { info } from '@utils/colors'
+import { copyFileSync, lstatSync, mkdirSync, readdirSync, realpathSync } from 'node:fs'
+import { basename, dirname, join, parse, relative } from 'node:path'
+import { assertOutputFile, isWithin, resolveOutputDirectory } from '@utils/outputPaths'
+import { GameCache, GameCacheFile } from '@core/extractor/GameCacheExtractor'
+import { cacheAppId } from '@utils/cacheInputs'
 
 export class WxapkgError extends BaseError {}
 export type ParsersKey = TraverseVisitorKeys | 'WxmlParserV1'
@@ -29,6 +34,7 @@ export interface WxapkgControllerOptions {
   wxapkgList: ProduciblePath[]
   wxAppId?: string
   mainSaveDir?: ProduciblePath
+  gameCaches?: GameCache[]
 }
 interface SetAppOptions {
   viewSource?: string
@@ -79,6 +85,9 @@ export class WxapkgDecompiler extends BaseLogger {
   get isAppPlugin() {
     return this.extractor.isAppPlugin
   }
+  get isFramework() {
+    return this.extractor.isFramework
+  }
   // 当前包路径
   get path(): PathController {
     return this.pathCtrl
@@ -102,15 +111,15 @@ export class WxapkgDecompiler extends BaseLogger {
     this.pathCtrl = PathController.make(path)
     // 默认保存路径为 path.whitout()
     this.extractor = new WxapkgExtractor({ path: this.path })
-    this.saver = new Saver(this.extractor.saveDirectory)
+    this.saver = new Saver(this.extractor.saveDirectory, true)
     this.parsers = Object.create(null)
     this.traverseList = []
   }
   setExtractorWxAppId(appid: string) {
     this.extractor.setWxAppId(appid)
   }
-  extract() {
-    this.extractor.extract()
+  extract(rawOnly: boolean) {
+    this.extractor.extract(false, rawOnly)
   }
   extractorSave(): void {
     this.extractor.save()
@@ -295,8 +304,11 @@ export class WxapkgDecompiler extends BaseLogger {
 export class WxapkgController extends BaseLogger {
   private readonly decompilers: WxapkgDecompiler[]
   private readonly mainSaveDir: PathController
-  // 解析结果的Promise
-  private readonly parsersPromise: Promise<void>[]
+  private outputs: Array<{ path: string; clear: boolean }>
+  private readonly gameCaches: GameCache[]
+  private cacheFiles: Array<GameCacheFile & { target: string; root: string }> = []
+  readonly gameCacheOutputs: Array<{ path: string; outputDir: string; fileCount: number; skippedEntries: number }> = []
+
   constructor(wxapkgList: ProduciblePath[])
   constructor(...wxapkgList: ProduciblePath[])
   constructor(options: WxapkgControllerOptions)
@@ -304,115 +316,171 @@ export class WxapkgController extends BaseLogger {
     super()
     const options: WxapkgControllerOptions = Object.create(null)
     if (Array.isArray(v)) options.wxapkgList = v
-    else Object.assign(options, v)
-    const { wxapkgList, mainSaveDir, wxAppId } = options
+    else if (v && typeof v === 'object' && 'wxapkgList' in v) Object.assign(options, v)
+    else options.wxapkgList = [v as ProduciblePath]
+    const { wxapkgList, mainSaveDir, wxAppId, gameCaches = [] } = options
+    this.gameCaches = gameCaches
     if (mainSaveDir) this.mainSaveDir = PathController.make(mainSaveDir)
-    if (!wxapkgList.length) WxapkgError.throw(`No wxapkg available`)
+    if (!wxapkgList.length && !gameCaches.length) WxapkgError.throw(`No wxapkg or gamecaches available`)
+    const appids = new Set(
+      [
+        ...wxapkgList.map((input) => cacheAppId(PathController.make(input).abspath)),
+        ...gameCaches.map((cache) => cache.appid),
+        wxAppId,
+      ].filter(Boolean),
+    )
+    if (gameCaches.length && appids.size > 1) WxapkgError.throw('Cannot combine game caches from different AppIDs')
     // 初始化反编译器
     this.decompilers = wxapkgList.map((p) => {
       const decompiler = new WxapkgDecompiler(p)
       wxAppId && decompiler.setExtractorWxAppId(wxAppId)
       return decompiler
     })
-    this.parsersPromise = []
   }
 
-  extractorSave() {
-    // 保存之前清理一下之前的结果
-    this.clearOldResult()
-    // 保存提取之后的结果
-    this.decompilers.forEach((d) => d.extractorSave())
-  }
-  extract(isNoParse: boolean) {
-    // 提取文件
-    this.decompilers.forEach((d) => d.extract())
-    // 不解析直接保存结果
-    if (isNoParse) return this.extractorSave()
-    // 检测主包
-    let mainDecompiler: WxapkgDecompiler
-    this.decompilers.forEach((d) => {
-      if (d.isMainPackage) {
-        if (mainDecompiler) WxapkgError.throw(`There can only be one main package`)
-        mainDecompiler = d
-      }
+  private planOutput() {
+    const destinations = new Set<string>()
+    const inputs = this.decompilers.flatMap(({ path }) => {
+      const input = path.abspath
+      return [input, realpathSync.native(input), join(realpathSync.native(dirname(input)), basename(input))]
     })
-    // 不存在主包直接保存结果
-    if (!mainDecompiler) return this.extractorSave()
-    // 存在主包把其他子包的保存路径指向主包
-    if (this.mainSaveDir) {
-      const output = this.mainSaveDir
-      mainDecompiler.saveDir = output
-      if (output.isDirectory && output.deepListDir(1).length) {
-        if (!getConfig('WxClearOutput'))
-          WxapkgError.throw(`This output path is not empty, please use ${info('--clear-output')} force cleanup`)
-        mainDecompiler.saveDir.rmrfSync()
+    inputs.push(...this.gameCaches.map((cache) => cache.path))
+    const keep = !getConfig('WXClearSave')
+    const allowClear = !keep && getConfig('WxClearOutput')
+    this.outputs = []
+    const directories = [
+      ...this.decompilers.filter((item) => !item.isFramework).map((item) => item.saveDir.abspath),
+      ...this.gameCacheOutputs.map((cache) => cache.outputDir),
+    ]
+    for (const directory of directories) {
+      const path = resolveOutputDirectory(directory)
+      for (const decompiler of this.decompilers) {
+        if (decompiler.saveDir.abspath === directory) decompiler.saveDir = path
       }
+      for (const cache of this.gameCacheOutputs) {
+        if (cache.outputDir === directory) cache.outputDir = path
+      }
+      if (destinations.has(path)) continue
+      if (inputs.some((input) => isWithin(path, input))) {
+        WxapkgError.throw(`Output directory contains an input package: ${path}`)
+      }
+      if (this.gameCaches.some((cache) => isWithin(cache.path, path))) {
+        WxapkgError.throw(`Output directory is inside an input game cache: ${path}`)
+      }
+      if (Array.from(destinations).some((other) => isWithin(path, other) || isWithin(other, path))) {
+        WxapkgError.throw(`Output directories overlap: ${path}`)
+      }
+      destinations.add(path)
+      const stat = lstatSync(path, { throwIfNoEntry: false })
+      const nonEmpty = stat && readdirSync(path).length > 0
+      if (nonEmpty && !keep && !allowClear) {
+        WxapkgError.throw(`Output directory is not empty: ${path}. Use --clear-output or --no-clear-save`)
+      }
+      const clear = Boolean(nonEmpty && allowClear)
+      if (clear && (path === parse(path).root || isWithin(path, realpathSync.native(process.cwd())))) {
+        WxapkgError.throw(`Refusing to clear the current working directory or its parent: ${path}`)
+      }
+      this.outputs.push({ path, clear })
     }
-    this.decompilers.forEach((d) => {
-      if (d === mainDecompiler) return
-      // 小程序插件暂时不能放到主包内
-      if (d.isAppPlugin) return
-      d.saveDir = mainDecompiler.saveDir
-    })
-    this.extractorSave()
-  }
-
-  clearOldResult() {
-    if (!getConfig('WXClearSave')) return
-    Array.from(new Set(this.decompilers.map((d) => d.saveDir))).forEach((ctrl) => {
-      ctrl.rmrfSync()
-      this.logger.debug(`Cleaned old result ${ctrl.logpath}`)
-    })
   }
 
   async invokeTraverseWorker(): Promise<void> {
-    const forEachVisitors = (decompiler: WxapkgDecompiler, visitors: ParsersKey[], exposed: TraverseExposed) => {
-      const seen = new Set()
-      visitors.forEach((key) => {
-        if (key === 'WxmlParserV1') {
-          const wxml = decompiler.parsers.WxmlParserV1 as WxmlParser
-          return wxml.parseV1()
-        }
-        if (key === 'AppConfigService') {
-          const appConfig = decompiler.parsers.AppConfigService as AppConfigParser
-          if (appConfig.isGame) return appConfig.parseGame()
-        }
-        const parserLike = decompiler.parsers[key]
-        exposed.setVisitor(key)
-        !seen.has(parserLike) && this.parsersPromise.push(parserLike.parse(exposed.observable()))
-        seen.add(parserLike)
-      })
-    }
-    const results = await Promise.all(this.decompilers.map((d) => d.makeParserTraverse()))
-    const temp: TraverseData[] = []
-    results.forEach((items) => {
-      if (!items) return
-      temp.push(...items)
-    })
-    const tasks = temp.filter(Boolean)
+    const tasks = (await Promise.all(this.decompilers.map((d) => d.makeParserTraverse()))).flat()
     if (!tasks.length) {
       this.logger.warn('No task to traverse')
       return
     }
-    // Run in-process so the CLI works without a worker loader or a bundled build.
     for (const { decompiler, visitors, source } of tasks) {
       const exposed = createExposed()
-      forEachVisitors(decompiler, visitors, exposed)
-      await exposed.startTraverse(source)
+      const parsers = new Set<(typeof decompiler.parsers)[ParsersKey]>()
+      const pending: Promise<void>[] = []
+      for (const key of visitors) {
+        if (key === 'WxmlParserV1') {
+          await (decompiler.parsers.WxmlParserV1 as WxmlParser).parseV1()
+          continue
+        }
+        if (key === 'AppConfigService') {
+          const appConfig = decompiler.parsers.AppConfigService as AppConfigParser
+          if (appConfig.isGame) {
+            appConfig.parseGame()
+            continue
+          }
+        }
+        exposed.setVisitor(key)
+        parsers.add(decompiler.parsers[key])
+      }
+      for (const parser of parsers) pending.push(parser.parse(exposed.observable()))
+      if (parsers.size) await Promise.all([...pending, exposed.startTraverse(source)])
     }
   }
 
-  async saveFiles() {
-    await Promise.all(this.parsersPromise)
-    this.decompilers.forEach((d) => d.save())
-    await flashDisk()
+  private prepareOutput() {
+    const paths = new Set(getSaveController().keys)
+    for (const file of this.cacheFiles) {
+      if (paths.has(file.target)) WxapkgError.throw(`Conflicting cache output file: ${file.target}`)
+      paths.add(file.target)
+    }
+    for (const target of paths) {
+      const output = this.outputs.find(({ path }) => path !== target && isWithin(path, target))
+      if (!output) WxapkgError.throw(`Refusing to save outside output directories: ${target}`)
+      for (let parent = dirname(target); relative(output.path, parent); parent = dirname(parent)) {
+        if (paths.has(parent)) WxapkgError.throw(`Output path is both a file and a directory: ${parent}`)
+      }
+      if (!output.clear) assertOutputFile(output.path, target)
+    }
+    for (const { path, clear } of this.outputs) {
+      const directory = PathController.make(path)
+      if (clear) directory.rmrfSync()
+      directory.reload().mkdir(true)
+    }
   }
 
-  async exploit(): Promise<PathController> {
+  async run(): Promise<PathController> {
     const isParse = getConfig('WXParse')
-    this.extract(!isParse)
-    isParse && (await this.invokeTraverseWorker())
-    await this.saveFiles()
-    return this.decompilers.find((d) => d.isMainPackage)?.saveDir || this.decompilers[0].saveDir
+    this.decompilers.forEach((d) => d.extract(!isParse))
+    const mains = isParse ? this.decompilers.filter((d) => d.isMainPackage) : []
+    if (mains.length > 1) WxapkgError.throw('There can only be one main package')
+    const main = mains[0]
+    const target = this.mainSaveDir || main?.saveDir
+    if (target) {
+      for (const decompiler of this.decompilers) {
+        if (!main || !decompiler.isAppPlugin) decompiler.saveDir = target
+      }
+    }
+    const cacheTarget = target || this.decompilers.find((item) => !item.isFramework)?.saveDir
+    for (const cache of this.gameCaches) {
+      this.gameCacheOutputs.push({
+        path: cache.path,
+        outputDir: cacheTarget?.abspath || join(dirname(cache.path), 'gamecaches-restored'),
+        fileCount: cache.files.length,
+        skippedEntries: cache.skippedEntries,
+      })
+    }
+    this.planOutput()
+    for (const [index, cache] of this.gameCaches.entries()) {
+      const root = this.gameCacheOutputs[index].outputDir
+      this.cacheFiles.push(...cache.files.map((file) => ({ ...file, root, target: join(root, file.path) })))
+    }
+    this.decompilers.forEach((d) => d.extractorSave())
+    if (isParse) {
+      await this.invokeTraverseWorker()
+      this.decompilers.forEach((d) => d.save())
+    }
+    this.prepareOutput()
+    await flashDisk()
+    // Copy cached resources verbatim: --format only applies to package source.
+    for (const file of this.cacheFiles) {
+      assertOutputFile(file.root, file.target)
+      mkdirSync(dirname(file.target), { recursive: true })
+      copyFileSync(file.source, file.target)
+    }
+    if (this.cacheFiles.length) this.logger.info(`Recovered ${this.cacheFiles.length} cached resource file(s)`)
+    const result = main || this.decompilers.find((item) => !item.isFramework)
+    return (
+      result?.saveDir ||
+      (this.gameCacheOutputs.length
+        ? PathController.make(this.gameCacheOutputs[0].outputDir)
+        : this.decompilers[0].saveDir)
+    )
   }
 }
