@@ -18,7 +18,7 @@ type SecretFinding = {
   matchedLength: number
 }
 
-const SECRET_RULES: Array<{ name: string; severity: SecretFinding['severity']; pattern: RegExp }> = [
+export const SECRET_RULES: Array<{ name: string; severity: SecretFinding['severity']; pattern: RegExp }> = [
   { name: 'private-key', severity: 'high', pattern: /-----BEGIN (?:RSA |EC |OPENSSH |DSA )?PRIVATE KEY-----/g },
   { name: 'aws-access-key', severity: 'high', pattern: /\b(?:AKIA|ASIA|AIDA|AROA)[A-Z0-9]{16}\b/g },
   { name: 'aliyun-access-key', severity: 'high', pattern: /\bLTAI[A-Za-z0-9]{12,}\b/g },
@@ -43,7 +43,7 @@ const SECRET_RULES: Array<{ name: string; severity: SecretFinding['severity']; p
   },
 ]
 
-function walk(root: string): string[] {
+export function sourceFiles(root: string): string[] {
   const result: string[] = []
   const pending = [root]
   while (pending.length) {
@@ -192,7 +192,7 @@ export function analyzeSource(inputRoot: string, options: AnalyzeOptions) {
   const root = path.resolve(inputRoot)
   const stat = fs.statSync(root)
   if (!stat.isDirectory()) throw new Error(`Source path is not a directory: ${root}`)
-  const files = walk(root)
+  const files = sourceFiles(root)
   const apiCandidates = options.apis ? scanApiCandidates(root, files) : null
   const secretFindings = options.secrets ? scanSecrets(root, files) : null
   const byKind = apiCandidates

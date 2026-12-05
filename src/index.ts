@@ -8,10 +8,15 @@ import { discoverCacheInputs, findCompanionGameCaches } from '@utils/cacheInputs
 import { readGameCache } from '@core/extractor/GameCacheExtractor'
 import path from 'node:path'
 import { runRemote } from '@/cli/runRemote'
+import { runToolkit } from '@/cli/runToolkit'
 
 export async function main() {
   const config = getConfigurator()
   initializeConfig(config)
+  if (config.toolkit) {
+    await runToolkit(config.global.command, config.toolkit.args, config.toolkit.options)
+    return
+  }
   if (config.remote) {
     await runRemote(config.global.command, config.remote.args, config.remote.options)
     return

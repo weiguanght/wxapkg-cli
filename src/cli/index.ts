@@ -6,14 +6,39 @@ import { scanCommand } from '@/cli/commands/scan'
 import { infoCommand } from '@/cli/commands/info'
 import { analyzeCommand } from '@/cli/commands/analyze'
 import { remoteCommands } from '@/cli/commands/remote'
+import { toolkitCommands } from '@/cli/commands/toolkit'
 
 export interface CliConfigurator {
   global: {
     logLevel: LoggerLevel
-    command: 'unpack' | 'scan' | 'info' | 'analyze' | 'login' | 'account' | 'download' | 'resources'
+    command:
+      | 'unpack'
+      | 'scan'
+      | 'info'
+      | 'analyze'
+      | 'login'
+      | 'account'
+      | 'download'
+      | 'download-batch'
+      | 'resources'
+      | 'search'
+      | 'app'
+      | 'index'
+      | 'rules'
+      | 'doctor'
+      | 'netlog'
+      | 'jobs'
+      | 'runtime'
+      | 'cdp'
+      | 'network'
+      | 'capture'
+      | 'userscript'
+      | 'route'
+      | 'diagnostics'
   }
   wx: WxConfigurator
   remote?: { args: string[]; options: any }
+  toolkit?: { args: string[]; options: any }
 }
 
 export function registerCommand(version: string, name: string, _argv?: string[]): CliConfigurator {
@@ -24,7 +49,7 @@ export function registerCommand(version: string, name: string, _argv?: string[])
     .default('info')
   const cmd = new Command(name)
   cmd
-    .usage('[unpack|scan|info|analyze|login|account|download|resources] [options]')
+    .usage('[command] [options]')
     // Do not consume download's --version (or analyze's -l) as a root option.
     .enablePositionalOptions()
     .version(version, '-v, --version')
@@ -35,7 +60,12 @@ export function registerCommand(version: string, name: string, _argv?: string[])
     .addCommand(analyzeCommand)
     .hook('preAction', (_root, action) => {
       const name = action.name()
-      command = ['scan', 'info', 'analyze', ...remoteCommands.map((item) => item.name())].includes(name)
+      command = [
+        'scan',
+        'info',
+        'analyze',
+        ...[...remoteCommands, ...toolkitCommands].map((item) => item.name()),
+      ].includes(name)
         ? (name as CliConfigurator['global']['command'])
         : 'unpack'
     })
@@ -56,7 +86,7 @@ Example:
     )
     .showHelpAfterError()
     .configureOutput(outputConfig)
-  remoteCommands.forEach((command) => cmd.addCommand(command))
+  ;[...remoteCommands, ...toolkitCommands].forEach((command) => cmd.addCommand(command))
   for (const subcommand of cmd.commands) {
     subcommand.addOption(
       new Option(
@@ -68,6 +98,7 @@ Example:
   cmd.parse(argv)
   const active = cmd.commands.find((item) => item.name() === command)
   const remote = remoteCommands.find((item) => item.name() === command)
+  const toolkit = toolkitCommands.find((item) => item.name() === command)
   return {
     global: { ...cmd.opts(), logLevel: active?.opts().logLevel || cmd.opts().logLevel, command },
     wx: {
@@ -75,5 +106,6 @@ Example:
       packages: wxCommand.args,
     },
     ...(remote ? { remote: { args: remote.args, options: remote.opts() } } : {}),
+    ...(toolkit ? { toolkit: { args: toolkit.args, options: toolkit.opts() } } : {}),
   } as CliConfigurator
 }

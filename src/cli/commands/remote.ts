@@ -32,9 +32,17 @@ export const accountCommand = backendCommand(
   'account',
   'Read public wx-dump account status without exposing credentials',
 )
+  .addArgument(
+    new Argument('[action]', 'Account action').choices(['status', 'list', 'select', 'delete']).default('status'),
+  )
+  .argument('[id]', 'Public account ID for select/delete')
+  .option('--yes', 'Explicitly confirm deletion of the selected account record')
 
-export const downloadCommand = backendCommand('download', 'Download authorized platform packages by AppID')
-  .addArgument(new Argument('<appid>', 'AppID: wx followed by 16 hexadecimal characters'))
+export const downloadCommand = backendCommand(
+  'download',
+  'Download authorized platform packages by AppID or original ID',
+)
+  .addArgument(new Argument('<id>', 'AppID or gh_ original ID'))
   .option('-o, --output <path>', 'Output directory; defaults to ./downloads/<appid>')
   .addOption(
     new Option('--version <number>', 'Platform package version; 0 means latest')
@@ -52,6 +60,29 @@ export const downloadCommand = backendCommand('download', 'Download authorized p
   .option('--resources', 'Also unpack and fill declared Cocos remote resources')
   .option('--no-parse', 'Only extract downloaded files when unpacking')
   .option('--format', 'Format restored package code')
+  .option('--progress', 'Emit only structured, sanitized progress to stderr')
+  .option('--no-history', 'Do not save a local foreground job summary')
+  .option('--resume', 'Continue a matching tool-created download; revalidate retained artifacts')
+
+export const batchDownloadCommand = backendCommand(
+  'download-batch',
+  'Sequentially download an explicit list of authorized applications',
+)
+  .argument('<ids...>', 'Up to 20 AppIDs or original IDs')
+  .requiredOption('-o, --output <path>', 'Parent output directory; each application has its own folder')
+  .addOption(new Option('--version <number>').default(0).argParser(boundedInteger(0, 4294967295)))
+  .addOption(new Option('--version-type <type>').default('0').choices(['0', '1', '2', '999']))
+  .addOption(new Option('--concurrency <number>').default(3).argParser(boundedInteger(1, 10)))
+  .addOption(new Option('--delay <seconds>', 'Pause between applications').default(2).argParser(boundedInteger(1, 60)))
+  .option('--resume', 'Resume matching per-application checkpoints')
+  .option('--fail-fast', 'Stop after the first failed application')
+  .option('--no-all-packages', 'Do not fill additional platform widgets or external plugins')
+  .option('--unpack')
+  .option('--resources')
+  .option('--no-parse')
+  .option('--format')
+  .option('--progress')
+  .option('--no-history')
 
 export const resourcesCommand = new Command('resources')
   .description('Fill declared Cocos remote bundle resources in a restored project')
@@ -66,6 +97,8 @@ export const resourcesCommand = new Command('resources')
   .addOption(new Option('--timeout <seconds>', 'Timeout per file').default(60).argParser(boundedInteger(1, 600)))
   .addOption(new Option('--max-file-mib <size>', 'Maximum file size').default(128).argParser(boundedInteger(1, 1024)))
   .option('--json', 'Print a machine-readable result')
+  .option('--progress', 'Emit structured resource progress to stderr')
+  .option('--no-history', 'Do not save a local foreground job summary')
   .action(() => {})
 
-export const remoteCommands = [loginCommand, accountCommand, downloadCommand, resourcesCommand]
+export const remoteCommands = [loginCommand, accountCommand, downloadCommand, batchDownloadCommand, resourcesCommand]

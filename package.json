@@ -23,7 +23,7 @@
     "run": "node -r tsx/cjs -r tsconfig-paths/register src/index.ts",
     "check": "tsc --noEmit",
     "pretest": "npm run build",
-    "test": "node -r tsx/cjs -r tsconfig-paths/register --test test/core.test.ts test/cli.test.ts test/downloader.test.ts",
+    "test": "node -r tsx/cjs -r tsconfig-paths/register --test test/core.test.ts test/cli.test.ts test/downloader.test.ts test/toolkit.test.ts test/runtime.test.ts",
     "format:check": "prettier --check \"src/**/*.ts\" \"test/**/*.ts\" package.json"
   },
   "dependencies": {
@@ -35,7 +35,8 @@
     "observable-fns": "^0.6.1",
     "prettier": "^2.8.5",
     "threads": "^1.7.0",
-    "winston": "^3.8.2"
+    "winston": "^3.8.2",
+    "ws": "^8.23.1"
   },
   "devDependencies": {
     "@types/babel__core": "^7.20.0",
@@ -44,6 +45,7 @@
     "@types/css-tree": "^2.3.1",
     "@types/node": "^18.14.4",
     "@types/prettier": "^2.7.2",
+    "@types/ws": "^8.18.2",
     "esbuild": "^0.28.2",
     "tsconfig-paths": "^4.2.0",
     "tsx": "^4.19.2",
@@ -55,6 +57,7 @@
   "files": [
     "bin/",
     "dist/",
+    "docs/",
     "patches/",
     "package.json",
     "README.md",

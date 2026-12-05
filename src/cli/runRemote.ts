@@ -9,6 +9,9 @@ import { buildDownloadReport, finalizeDownloadReport } from '@core/downloader/Do
 import { restoreSupplementalArtifacts } from '@core/downloader/PlatformArtifact'
 import { readWxapkg } from '@utils/wxapkgArchive'
 import { WxapkgType } from '@/enum'
+import { startJob, finishJob } from '@core/downloader/JobStore'
+import { APP_ID, USERNAME, safeText, targetId } from '@utils/publicData'
+import { beginDownload, downloadRequest, validateDownloadOutput } from '@core/downloader/DownloadSession'
 
 const mainTypes: Array<string | null> = [
   WxapkgType.APP_V1,
@@ -26,6 +29,10 @@ function printResult(result: any, json: boolean): void {
       process.stdout.write(
         `Open this URL and scan the QR code: ${result.qrUrl}\nPoll with: wxapkg login --session ${result.session}\n`,
       )
+  } else if (result.command === 'account' && result.action && result.action !== 'status') {
+    for (const account of result.accounts || [])
+      process.stdout.write(`${account.selected ? '*' : '-'}\t${account.id}\t${account.nickName}\t${account.status}\n`)
+    if (result.id) process.stdout.write(`${result.action}: ${result.id}\n`)
   } else if (result.command === 'account') {
     process.stdout.write(
       `Account: ${result.account?.nickName || '-'}\nStatus: ${result.account?.status || 'not signed in'}\n`,
@@ -216,13 +223,121 @@ export async function restoreDownloadedPackages(
 }
 
 export async function runRemote(command: string, args: string[], options: any): Promise<void> {
+  const enabled = Boolean(options.progress || (!options.json && process.stderr.isTTY))
+  let last = 0
+  const onProgress = enabled
+    ? (event: any) => {
+        if (Date.now() - last < 100 && event.completed !== event.total) return
+        last = Date.now()
+        process.stderr.write(
+          JSON.stringify({
+            schemaVersion: 1,
+            event: 'progress',
+            phase: event.phase,
+            completed: event.completed,
+            total: event.total,
+          }) + '\n',
+        )
+      }
+    : undefined
+  const job =
+    ['download', 'download-batch', 'resources'].includes(command) && options.history !== false
+      ? startJob(command)
+      : null
+  try {
+    const result = await runRemoteImpl(command, args, { ...options, onProgress, jobId: job?.id })
+    if (job) finishJob(job, process.exitCode ? 'failed' : 'done', result)
+  } catch (error) {
+    if (job) finishJob(job, /interrupted/.test(error.message) ? 'interrupted' : 'failed')
+    throw error
+  }
+}
+
+async function runRemoteImpl(command: string, args: string[], options: any): Promise<any> {
+  if (command === 'download-batch') {
+    const ids = [...new Set((Array.isArray(args[0]) ? args[0] : args).map(targetId))] as string[]
+    if (!ids.length || ids.length > 20) throw new Error('Batch download requires 1..20 explicit application IDs')
+    const root = resolveOutputDirectory(options.output)
+    for (const id of ids) {
+      const out = path.join(root, id.replace('@', '_'))
+      if (fs.lstatSync(out, { throwIfNoEntry: false })?.isSymbolicLink()) throw new Error('Unsafe batch output link')
+      validateDownloadOutput(out, downloadRequest(id, options), Boolean(options.resume))
+    }
+    const items = []
+    for (const id of ids) {
+      try {
+        const report = await runRemoteImpl('download', [id], {
+          ...options,
+          quiet: true,
+          output: path.join(root, id.replace('@', '_')),
+          onProgress: options.onProgress
+            ? (event: any) => options.onProgress({ ...event, appid: APP_ID.test(id) ? id : undefined })
+            : undefined,
+        })
+        items.push({
+          target: id,
+          appid: report.appid,
+          complete: report.complete,
+          outputDir: report.outputDir,
+          packageCount: report.packageCount,
+          failedCount: report.failedCount,
+          reusedCount: report.reusedCount,
+        })
+      } catch (error) {
+        if (/interrupted/.test(error.message)) throw error
+        items.push({
+          target: id,
+          complete: false,
+          error: 'Application download failed; inspect its checkpoint and retry individually',
+        })
+      }
+      if (options.failFast && !items[items.length - 1].complete) break
+      if (items.length < ids.length)
+        await new Promise<void>((resolve, reject) => {
+          const cleanup = () => {
+            process.removeListener('SIGINT', stop)
+            process.removeListener('SIGTERM', stop)
+          }
+          const stop = () => {
+            clearTimeout(timer)
+            cleanup()
+            reject(new Error('Batch download interrupted'))
+          }
+          const timer = setTimeout(() => {
+            cleanup()
+            resolve()
+          }, options.delay * 1000)
+          process.once('SIGINT', stop)
+          process.once('SIGTERM', stop)
+        })
+    }
+    const result = {
+      schemaVersion: 1,
+      command,
+      ok: items.length === ids.length && items.every((item) => item.complete),
+      outputDir: root,
+      requestedCount: ids.length,
+      processedCount: items.length,
+      items,
+      jobId: options.jobId || null,
+    }
+    if (options.json) process.stdout.write(JSON.stringify(result, null, 2) + '\n')
+    else for (const item of items) process.stdout.write(`${item.complete ? 'complete' : 'failed'}\t${item.target}\n`)
+    if (!result.ok) process.exitCode = 1
+    return result
+  }
   if (command === 'resources') {
     const report = await downloadCocosResources(args[0], options)
+    Object.assign(report, { jobId: options.jobId || null })
     printResult(report, options.json)
     if (!options.dryRun && (!report.ok || report.missingSubpackages.length)) process.exitCode = 1
-    return
+    return report
   }
-  const client = new WxDumpClient({ wxDump: options.wxDump, timeout: options.timeout * 1000 })
+  const client = new WxDumpClient({
+    wxDump: options.wxDump,
+    timeout: options.timeout * 1000,
+    onProgress: options.onProgress,
+  })
   if (command === 'login') {
     const raw = options.session ? await client.checkQr(options.session) : await client.loginQr()
     const result = options.session
@@ -245,12 +360,49 @@ export async function runRemote(command: string, args: string[], options: any): 
     return
   }
   if (command === 'account') {
+    const action = args[0] || 'status'
+    if (action !== 'status') {
+      const id = args[1]
+      if (action === 'list' && id) throw new Error('account list does not accept an ID')
+      if (action !== 'list' && (!id || !/^[a-z\d_-]{1,128}$/i.test(id)))
+        throw new Error('Account select/delete requires a public account ID from account list')
+      if (action === 'delete' && !options.yes) throw new Error('Account deletion requires --yes')
+      const raw = await client.accounts(action, id)
+      const accounts = action === 'list' ? raw.accounts : undefined
+      if (action === 'list' && !Array.isArray(accounts)) throw new Error('Backend returned no account list')
+      const result = {
+        schemaVersion: 1,
+        ok: true,
+        command,
+        action,
+        ...(id ? { id } : {}),
+        ...(accounts
+          ? {
+              accounts: accounts.map((item: any) => {
+                if (typeof item.id !== 'string' || !/^[a-z\d_-]{1,128}$/i.test(item.id))
+                  throw new Error('Backend returned an invalid public account ID')
+                return {
+                  id: item.id,
+                  nickName: safeText(item.nickName || item.nick_name),
+                  status: safeText(item.status || item.state, 32),
+                  selected: item.selected === true,
+                }
+              }),
+            }
+          : {}),
+      }
+      if ((action === 'select' && raw.selected !== true) || (action === 'delete' && raw.deleted !== true))
+        throw new Error('Backend did not confirm the requested account action')
+      printResult(result, options.json)
+      return result
+    }
+    if (args[1]) throw new Error('account status does not accept an ID')
     const raw = await client.status()
     const source = raw.account
     const account = source
       ? {
-          nickName: String(source.nick_name || source.nickName || ''),
-          status: String(source.status || source.state || 'unknown'),
+          nickName: safeText(source.nick_name || source.nickName),
+          status: safeText(source.status || source.state || 'unknown', 32),
           online:
             typeof source.online === 'boolean'
               ? source.online
@@ -260,57 +412,77 @@ export async function runRemote(command: string, args: string[], options: any): 
     printResult({ schemaVersion: 1, ok: true, command, account }, options.json)
     return
   }
-  const appid = args[0]
-  if (!/^wx[a-f\d]{16}$/i.test(appid)) throw new Error('AppID must be wx followed by 16 hexadecimal characters')
-  const output = resolveOutputDirectory(options.output || path.join('downloads', appid))
-  if (fs.existsSync(output) && fs.readdirSync(output).length)
-    throw new Error('Download output directory must be empty; select a new output directory')
-  const raw = await client.download({
-    appid,
-    out: output,
-    version: options.version,
-    versionType: Number(options.versionType),
-    concurrency: options.concurrency,
-    allPackages: options.allPackages !== false,
-  })
-  const { report, artifacts, codeArchives, externalPackages } = buildDownloadReport(raw, output, appid, options)
-  const result: any = report
-  if ((options.unpack || options.resources) && codeArchives.length) {
-    try {
-      const destination = path.join(output, 'project')
-      Object.assign(
-        result,
-        await restoreDownloadedPackages(
-          codeArchives.map((entry) => entry.path),
-          destination,
-          appid,
-          options,
-        ),
-      )
-      if (result.alternateMainPackages.length)
-        result.warnings.push(
-          `${result.alternateMainPackages.length} alternate main package(s) kept as original archives; restored the most complete variant`,
-        )
-      result.supplementalFiles = restoreSupplementalArtifacts(result.restoredDir, artifacts)
-      for (const external of externalPackages.filter(
-        (entry) => !entry.error && !entry.skipped && entry.integrity.structureValidated,
-      )) {
-        const dependencyOutput = path.join(result.restoredDir, '.platform/dependencies', external.appid)
-        const restored = await restoreDownloadedPackages([external.path], dependencyOutput, external.appid, options)
-        Object.assign(external, { restoredDir: restored.restoredDir })
-      }
-      if (options.resources) {
-        result.resources = await downloadCocosResources(result.restoredDir, {
-          concurrency: options.concurrency,
-          timeout: 60,
-          maxFileMib: 128,
-        })
-      }
-    } catch (error) {
-      result.restoreError = error.message
+  const id = targetId(args[0])
+  const username = USERNAME.test(id) ? id : undefined
+  let appid = APP_ID.test(id) ? id : undefined
+  const output = resolveOutputDirectory(options.output || path.join('downloads', id.replace('@', '_')))
+  const session = beginDownload(output, downloadRequest(id, options), Boolean(options.resume))
+  let finished = false
+  try {
+    const raw = await client.download({
+      appid,
+      username,
+      out: output,
+      version: options.version,
+      versionType: Number(options.versionType),
+      concurrency: options.concurrency,
+      allPackages: options.allPackages !== false,
+      resume: Boolean(options.resume),
+    })
+    if (username) {
+      if (!APP_ID.test(raw.appid || '')) throw new Error('Backend did not resolve the original ID to an AppID')
+      appid = raw.appid
     }
+    const { report, artifacts, codeArchives, externalPackages } = buildDownloadReport(raw, output, appid, options)
+    Object.assign(report, { jobId: options.jobId || null, ...(username ? { username } : {}) })
+    const result: any = report
+    if ((options.unpack || options.resources) && codeArchives.length) {
+      try {
+        const destination =
+          options.resume && fs.existsSync(path.join(output, 'project'))
+            ? path.join(output, `project-recovery-${Date.now()}-${process.pid}`)
+            : path.join(output, 'project')
+        Object.assign(
+          result,
+          await restoreDownloadedPackages(
+            codeArchives.map((entry) => entry.path),
+            destination,
+            appid,
+            options,
+          ),
+        )
+        if (result.alternateMainPackages.length)
+          result.warnings.push(
+            `${result.alternateMainPackages.length} alternate main package(s) kept as original archives; restored the most complete variant`,
+          )
+        result.supplementalFiles = restoreSupplementalArtifacts(result.restoredDir, artifacts)
+        for (const external of externalPackages.filter(
+          (entry) => !entry.error && !entry.skipped && entry.integrity.structureValidated,
+        )) {
+          const dependencyOutput = path.join(result.restoredDir, '.platform/dependencies', external.appid)
+          const restored = await restoreDownloadedPackages([external.path], dependencyOutput, external.appid, options)
+          Object.assign(external, { restoredDir: restored.restoredDir })
+        }
+        if (options.resources) {
+          result.resources = await downloadCocosResources(result.restoredDir, {
+            concurrency: options.concurrency,
+            timeout: 60,
+            maxFileMib: 128,
+            onProgress: options.onProgress,
+          })
+        }
+      } catch (error) {
+        result.restoreError = error.message
+      }
+    }
+    finalizeDownloadReport(result, options)
+    session.finish(report.complete ? 'done' : 'failed', report)
+    finished = true
+    if (!options.quiet) printResult(report, options.json)
+    if (!report.complete && !options.quiet) process.exitCode = 1
+    return report
+  } catch (error) {
+    if (!finished) session.finish(/interrupted/.test(error.message) ? 'interrupted' : 'failed')
+    throw error
   }
-  finalizeDownloadReport(result, options)
-  printResult(report, options.json)
-  if (!report.complete) process.exitCode = 1
 }

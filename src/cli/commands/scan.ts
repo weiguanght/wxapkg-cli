@@ -17,7 +17,7 @@ type ScanItem = {
 
 const MAIN_PACKAGE_NAMES = new Set(['__app__.wxapkg', 'app.wxapkg', '__without_multi_plugincode__.wxapkg'])
 
-function defaultScanRoot(): string {
+export function defaultScanRoot(): string {
   const home = os.homedir()
   switch (process.platform) {
     case 'darwin':

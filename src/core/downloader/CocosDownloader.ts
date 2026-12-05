@@ -5,6 +5,7 @@ import { normalizeWxapkgPath } from '@utils/wxapkgArchive'
 import { parallel, publicUrl, redactUrl, requestBytes, writeAtomic } from './http'
 
 export interface ResourceOptions {
+  onProgress?: (event: { phase: string; completed: number; total: number }) => void
   output?: string
   server?: string
   allowOrigin?: string[]
@@ -185,6 +186,12 @@ export async function downloadCocosResources(input: string, options: ResourceOpt
     } catch (error) {
       entry.state = 'failed'
       entry.error = error instanceof SyntaxError ? 'Invalid JSON response or existing JSON file' : error.message
+    } finally {
+      options.onProgress?.({
+        phase: 'resources',
+        completed: [...resources.values()].filter((file) => file.state !== 'planned').length,
+        total: resources.size,
+      })
     }
   }
   const bundles: Bundle[] = []

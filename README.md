@@ -18,13 +18,19 @@
 - 通过可选 `wx-dump` CLI 组件扫码授权、查询账号状态、按 AppID 下载平台包并衔接本工具解包
 - 根据 Cocos 配置补齐远程 bundle 的配置、import、native 与资源 ZIP；支持离线预览、重试和完整性报告
 - 可对还原目录提取 API / 云函数候选并扫描疑似密钥
+- 支持本地应用索引、关键词搜索、授权应用宝搜索、macOS 原生微信搜索及应用详情查询
+- 支持账号列表 / 切换 / 显式删除、环境诊断、前台任务历史和脱敏实时进度
+- 支持自定义扫描规则、超时保护、脱敏 HTML 报告及已有 Chromium NetLog 离线分析
+- 支持校验式包级下载恢复、显式目标批量下载和脱敏诊断 ZIP
+- 支持本地 CDP 调试、临时网络 / wx API / 云函数观察、用户脚本管理和路由操作
+- 可通过官方开发者工具 CLI 启动指定项目作为外部运行宿主；不内置 GUI 或 Go 组件
 - 命令支持机器可读 JSON，便于 Agent 组合调用
 - 不包含 Electron、Web UI 或远程信息服务
 
 ## 环境
 
 - Node.js 18 或更高版本
-- 支持 macOS、Windows 和 Linux；`scan` 可扫描指定的本机缓存目录
+- 离线工具兼容 macOS、Windows 和 Linux；`scan` 可扫描指定的本机缓存目录。运行时入口另需受支持宿主，实机验证范围见运行时文档
 
 ## 安装
 
@@ -185,6 +191,29 @@ npm start -- resources ./PROJECT --json
 - 声明为 ZIP 的 bundle 下载完整 ZIP 并保留，不额外解压或执行其中内容；本工具也不修改服务器配置，因此补齐资源不等于游戏可直接离线运行。
 
 `wx-dump` 是可选外部 MIT 组件，本 npm 包不内置其二进制或工作台界面。引用、分发或修改该组件时应保留其许可和版权声明。
+
+### 索引、搜索、账号、扫描与诊断
+
+新增 `search`、`app`、`index`、`rules`、`doctor`、`netlog`、`jobs`，并扩展 `account` / `analyze` / `download`。完整用法、安全边界与本地存储说明见 [纯 CLI 扩展命令](docs/CLI-EXTENSIONS.md)。在线搜索仍需扫码授权，不启动工作台服务。
+
+### 下载恢复与运行时工具
+
+```bash
+npm start -- download wx1234567890abcdef -o ./NEW --unpack --json
+# 只续跑本工具创建的相同下载；重新校验已有包，不是 HTTP Range 续传
+npm start -- download wx1234567890abcdef -o ./NEW --resume --unpack --json
+npm start -- download-batch wx1234567890abcdef wxabcdef1234567890 -o ./BATCH --json
+npm start -- diagnostics -o ./diagnostics.zip --json
+
+# 只读发现，不修改微信客户端或自动开启调试
+npm start -- runtime discover --json
+# 外部官方模拟器，前台运行结束只关闭此项目；需要有效项目与官方授权
+npm start -- runtime launch --project /path/to/test-project --port 9420 --seconds 300 --yes --json
+# 另一个终端连接明确的自动化目标
+npm start -- cdp eval --endpoint ws://127.0.0.1:9420 --protocol devtools --expression '6*7' --yes --json
+```
+
+运行时入口的协议、安全约束和实机验证范围见 [运行时 CLI](docs/RUNTIME-CLI.md)。官方自动化 WebSocket **不是裸 CDP**，基础库不支持的桥接域会明确失败；这不等于已实现独立 macOS WMPF 宿主或微信客户端调试。
 
 查看包类型、加密状态和文件数：
 

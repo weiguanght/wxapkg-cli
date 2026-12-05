@@ -1,27 +1,156 @@
 diff --git a/crates/wx-dump-cli/src/commands/ilink.rs b/crates/wx-dump-cli/src/commands/ilink.rs
-index 339869c..e526e53 100644
+index 339869c..0fcff12 100644
 --- a/crates/wx-dump-cli/src/commands/ilink.rs
 +++ b/crates/wx-dump-cli/src/commands/ilink.rs
-@@ -8,16 +8,16 @@ use std::path::PathBuf;
- use std::time::{Duration, Instant};
- 
- use clap::{Args, Subcommand};
--use comfy_table::{presets::UTF8_FULL, Cell, ContentArrangement, Table};
-+use comfy_table::{Cell, ContentArrangement, Table, presets::UTF8_FULL};
- use console::style;
- use wx_dump_remote::{
-     DownloadOptions, DownloadReport, Error as RemoteError, LoginStatus, MiniInfo, RecentItem,
-     Remote,
- };
- 
-+use crate::Cli;
- use crate::exit::ExitCode;
- use crate::output::{ellipsize, emit_failure, emit_success, human_bytes};
--use crate::Cli;
+@@ -20,7 +20,7 @@ use crate::output::{ellipsize, emit_failure, emit_success, human_bytes};
+ use crate::Cli;
  use wx_dump_core::i18n::Key;
  
- /// Remote command group. Exactly one account is ever remembered; a new login replaces it.
-@@ -760,6 +760,7 @@ fn run_download(remote: &Remote, args: &DownloadArgs, cli: &Cli) -> ExitCode {
+-/// Remote command group. Exactly one account is ever remembered; a new login replaces it.
++/// Remote command group. Uses the selected independently authorized account.
+ #[derive(Debug, Args)]
+ pub struct IlinkArgs {
+     /// Subcommand.
+@@ -41,6 +41,15 @@ pub enum IlinkCommand {
+     /// Show the signed-in account's status.
+     Status,
+ 
++    /// Manage remembered accounts without exposing credentials.
++    Accounts(AccountArgs),
++
++    /// Search the application-store catalogue.
++    CatalogSearch(SearchArgs),
++
++    /// Search WeChat natively using the independently authorized iLink account.
++    WechatSearch(WechatSearchArgs),
++
+     /// Scan a QR code; a confirmed login replaces the current account.
+     ///
+     /// Without a subcommand this is the interactive flow: render the QR, poll until the
+@@ -66,6 +75,44 @@ pub enum IlinkCommand {
+     Delete(DeleteArgs),
+ }
+ 
++#[derive(Debug, Clone, Args)]
++pub struct AccountArgs {
++    #[command(subcommand)]
++    pub action: AccountAction,
++}
++#[derive(Debug, Clone, Subcommand)]
++pub enum AccountAction {
++    List,
++    Select {
++        #[arg(long)]
++        openid: String,
++    },
++    Delete {
++        #[arg(long)]
++        openid: String,
++        #[arg(long)]
++        yes: bool,
++    },
++}
++#[derive(Debug, Clone, Args)]
++pub struct SearchArgs {
++    #[arg(long)]
++    pub keyword: String,
++    #[arg(long, default_value_t = 20, value_parser = clap::value_parser!(u32).range(1..=100))]
++    pub limit: u32,
++}
++
++#[derive(Debug, Clone, Args)]
++pub struct WechatSearchArgs {
++    #[arg(long)]
++    pub keyword: String,
++    #[arg(long, default_value_t = 20, value_parser = clap::value_parser!(u32).range(1..=50))]
++    pub limit: u32,
++    /// Transfer application identity, not a client-session credential.
++    #[arg(long, default_value = wx_dump_remote::wechat_search::DEFAULT_APPID)]
++    pub appid: String,
++}
++
+ /// Split login operations: fetch the QR first, then check it from anywhere.
+ #[derive(Debug, Clone, Subcommand)]
+ pub enum LoginMode {
+@@ -157,6 +204,9 @@ impl TargetArgs {
+ #[derive(Debug, Clone, Args)]
+ #[command(disable_version_flag = true)]
+ pub struct DownloadArgs {
++    /// Reuse verified local artifacts with fresh matching version/hash identities.
++    #[arg(long)]
++    pub resume: bool,
+     /// Target selection.
+     #[command(flatten)]
+     pub target: TargetArgs,
+@@ -207,6 +257,23 @@ pub fn run(args: &IlinkArgs, cli: &Cli) -> ExitCode {
+ 
+     match &args.command {
+         IlinkCommand::Status => run_status(&remote, cli),
++        IlinkCommand::Accounts(args) => run_accounts(&remote, args, cli),
++        IlinkCommand::WechatSearch(args) => {
++            match remote.wechat_search(&args.keyword, args.limit as usize, &args.appid) {
++                Ok(data) => {
++                    emit_success("wechat-search", cli.json, data, |data| println!("{data}"))
++                }
++                Err(error) => fail("wechat-search", cli, &error),
++            }
++        }
++        IlinkCommand::CatalogSearch(args) => {
++            match wx_dump_remote::catalog::search(&remote, &args.keyword, args.limit as usize) {
++                Ok(data) => {
++                    emit_success("catalog-search", cli.json, data, |data| println!("{data}"))
++                }
++                Err(error) => fail("catalog-search", cli, &error),
++            }
++        }
+         IlinkCommand::Login {
+             mode,
+             args: login_args,
+@@ -692,15 +759,26 @@ fn run_download(remote: &Remote, args: &DownloadArgs, cli: &Cli) -> ExitCode {
+ 
+     let show_bar = !cli.json;
+     let bar = show_bar.then(indicatif::ProgressBar::new_spinner);
+-    let progress: Option<wx_dump_remote::wxa::DownloadProgress> = bar.as_ref().map(|bar| {
+-        let bar = bar.clone();
+-        let tick = move |done: usize, total: usize, module: &str| {
+-            let percent = (done.saturating_mul(100)) / total.max(1);
+-            bar.set_message(module.to_string());
+-            bar.set_prefix(format!("{done}/{total} ({percent}%)"));
+-        };
+-        std::sync::Arc::new(tick) as wx_dump_remote::wxa::DownloadProgress
+-    });
++    let structured_progress =
++        cli.json && std::env::var("WXAPKG_CLI_PROGRESS").as_deref() == Ok("1");
++    let progress: Option<wx_dump_remote::wxa::DownloadProgress> = if structured_progress {
++        Some(std::sync::Arc::new(|done, total, _module| {
++            eprintln!(
++                "WXAPKG_PROGRESS {}",
++                serde_json::json!({"schemaVersion":1,"phase":"packages","completed":done,"total":total})
++            );
++        }))
++    } else {
++        bar.as_ref().map(|bar| {
++            let bar = bar.clone();
++            let tick = move |done: usize, total: usize, module: &str| {
++                let percent = (done.saturating_mul(100)) / total.max(1);
++                bar.set_message(module.to_string());
++                bar.set_prefix(format!("{done}/{total} ({percent}%)"));
++            };
++            std::sync::Arc::new(tick) as wx_dump_remote::wxa::DownloadProgress
++        })
++    };
+     if let Some(bar) = &bar {
+         bar.set_style(
+             indicatif::ProgressStyle::default_spinner()
+@@ -732,6 +810,7 @@ fn run_download(remote: &Remote, args: &DownloadArgs, cli: &Cli) -> ExitCode {
+         .join(wx_dump_core::paths::sanitize_segment(&folder))
+         .join("wxapkg");
+     let options = DownloadOptions {
++        resume: args.resume,
+         appid: resolved_appid.clone().unwrap_or_default(),
+         username: username.unwrap_or_default(),
+         out_dir: out_dir.clone(),
+@@ -760,6 +839,7 @@ fn run_download(remote: &Remote, args: &DownloadArgs, cli: &Cli) -> ExitCode {
      let failed: Vec<String> = report
          .packages
          .iter()
@@ -29,7 +158,7 @@ index 339869c..e526e53 100644
          .filter(|package| !package.error.is_empty() && !package.skipped)
          .map(|package| format!("{}: {}", package.module, package.error))
          .collect();
-@@ -777,7 +778,7 @@ fn run_download(remote: &Remote, args: &DownloadArgs, cli: &Cli) -> ExitCode {
+@@ -777,7 +857,7 @@ fn run_download(remote: &Remote, args: &DownloadArgs, cli: &Cli) -> ExitCode {
                  let status = if package.skipped {
                      "skipped (resource)".to_owned()
                  } else if package.error.is_empty() {
@@ -38,13 +167,7 @@ index 339869c..e526e53 100644
                  } else {
                      package.error.clone()
                  };
-@@ -829,12 +830,16 @@ fn run_delete(remote: &Remote, args: &DeleteArgs, cli: &Cli) -> ExitCode {
- ///
- /// Returns the project directory, or `None` when nothing could be reconstructed.
- fn unpack_downloaded(report: &DownloadReport, cli: &Cli, beautify: bool) -> Option<String> {
--    use wx_dump_core::pipeline::{unpack as run_unpack, Source, UnpackRequest};
-+    use wx_dump_core::pipeline::{Source, UnpackRequest, unpack as run_unpack};
- 
+@@ -834,7 +914,11 @@ fn unpack_downloaded(report: &DownloadReport, cli: &Cli, beautify: bool) -> Opti
      let usable: Vec<std::path::PathBuf> = report
          .packages
          .iter()
@@ -57,657 +180,119 @@ index 339869c..e526e53 100644
          .map(|package| std::path::PathBuf::from(&package.saved_path))
          .collect();
      if usable.is_empty() {
-diff --git a/crates/wx-dump-remote/src/lib.rs b/crates/wx-dump-remote/src/lib.rs
-index ae8e268..b699e40 100644
---- a/crates/wx-dump-remote/src/lib.rs
-+++ b/crates/wx-dump-remote/src/lib.rs
-@@ -28,6 +28,7 @@ use std::collections::HashMap;
- use std::sync::{Arc, Mutex, OnceLock};
- 
- pub mod account;
-+pub mod artifact;
- pub mod challenge;
- pub mod error;
- pub mod ilink;
-diff --git a/crates/wx-dump-remote/src/wxa.rs b/crates/wx-dump-remote/src/wxa.rs
-index bffb4c8..4de69b6 100644
---- a/crates/wx-dump-remote/src/wxa.rs
-+++ b/crates/wx-dump-remote/src/wxa.rs
-@@ -13,13 +13,14 @@ use std::collections::HashMap;
- use std::path::{Path, PathBuf};
- use std::sync::Mutex;
- 
-+use crate::artifact::{self, ArtifactKind, PluginDependency};
- use serde::Serialize;
- 
- use crate::error::{Error, Result};
- use crate::ilink::envelope::{self, RequestHeader};
- use crate::ilink::mmtls::MmtlsChannel;
- use crate::pb;
--use crate::session::{hex_encode, Session};
-+use crate::session::{Session, hex_encode};
- 
- /// Automatic pass-risk throttle table (appid → last trigger timestamp in seconds).
- #[allow(dead_code)] // kept for callers that enable automatic pass-risk
-@@ -320,6 +321,14 @@ pub struct MiniInfo {
- /// One package of a download.
- #[derive(Debug, Clone, Default, PartialEq, Serialize)]
- pub struct PackageFile {
-+    /// Actual owner, including foreign plugin packages.
-+    pub appid: String,
-+    /// Determined from validated bytes, never just from package_type.
-+    pub artifact_kind: Option<ArtifactKind>,
-+    pub source_map_count: usize,
-+    pub plugin_dependencies: Vec<PluginDependency>,
-+    /// Stable public error classification (the message can contain opaque logs).
-+    pub error_code: Option<String>,
-     /// Subpackage module name, empty for the main package.
-     pub module: String,
-     /// Package class (widgets, plugins use non-zero).
-@@ -359,8 +368,11 @@ pub struct DownloadReport {
-     pub out_dir: String,
-     /// The packages, downloaded or failed.
-     pub packages: Vec<PackageFile>,
--    /// Non-host packages (plugins) whose addresses were listed but not fetched.
-+    /// Non-host packages (plugins), fetched when all_packages is enabled.
-     pub other_packages: Vec<PackageFile>,
-+    pub other_package_duplicates: usize,
-+    /// Whether the latest-release attribute inventory was actually available.
-+    pub inventory_complete: Option<bool>,
-     /// Subpackage roots the config declared but no address covered.
-     pub missing_sub_packages: Vec<String>,
-     /// Diagnostic lines from the gap-filling passes.
-@@ -706,16 +718,20 @@ impl<'a> Wxa<'a> {
-             }
-             let owner = entry.appid.clone().unwrap_or_default();
-             if !owner.is_empty() && !appid.is_empty() && owner != appid {
--                report.other_packages.push(PackageFile {
--                    module: entry.module.clone().unwrap_or_default(),
--                    package_type: entry.package_type.unwrap_or(0),
--                    version: entry.version.unwrap_or(0),
--                    url,
--                    is_zstd: entry.is_zstd.unwrap_or(false),
--                    size: entry.size.unwrap_or(0) as u64,
--                    deferred: entry.field20.unwrap_or(false),
--                    ..PackageFile::default()
--                });
-+                remember_external(
-+                    &mut report,
-+                    PackageFile {
-+                        appid: owner,
-+                        module: entry.module.clone().unwrap_or_default(),
-+                        package_type: entry.package_type.unwrap_or(0),
-+                        version: entry.version.unwrap_or(0),
-+                        url,
-+                        is_zstd: entry.is_zstd.unwrap_or(false),
-+                        size: entry.size.unwrap_or(0) as u64,
-+                        deferred: entry.field20.unwrap_or(false),
-+                        ..PackageFile::default()
-+                    },
-+                );
-                 continue;
-             }
-             let key = (
-@@ -765,6 +781,7 @@ impl<'a> Wxa<'a> {
-         for entry in &ordered {
-             let url = entry.url.clone().unwrap_or_default();
-             let mut package = PackageFile {
-+                appid: appid.clone(),
-                 module: entry.module.clone().unwrap_or_default(),
-                 package_type: entry.package_type.unwrap_or(0),
-                 version: entry.version.unwrap_or(0),
-@@ -795,6 +812,12 @@ impl<'a> Wxa<'a> {
-         // Last resort: subpackage roots the main package's config declares.
-         self.fill_from_config(&out_dir, options, &appid, &mut report);
- 
-+        self.fill_external(&out_dir, options, &mut report);
-+        if cancelled(options) {
-+            return Err(Error::Cancelled);
-+        }
-+        verify_expected_hashes(&mut report);
-+
-         write_manifest(&out_dir, &mut report);
-         Ok(report)
+@@ -908,3 +992,39 @@ mod tests {
+         assert!(rendered.starts_with("2023-11-1"), "{rendered}");
      }
-@@ -852,6 +875,11 @@ impl<'a> Wxa<'a> {
-             }
-         }
- 
-+        self.fill_external(&out_dir, options, &mut report);
-+        if cancelled(options) {
-+            return Err(Error::Cancelled);
-+        }
-+        verify_expected_hashes(&mut report);
-         write_manifest(&out_dir, &mut report);
-         Ok(report)
-     }
-@@ -864,6 +892,7 @@ impl<'a> Wxa<'a> {
-         appid: &str,
-         report: &mut DownloadReport,
-     ) {
-+        report.inventory_complete = Some(false);
-         let info = match self.info(appid, &options.username) {
-             Ok(info) => info,
-             Err(err) => {
-@@ -876,6 +905,14 @@ impl<'a> Wxa<'a> {
-         let Some(version_info) = info.attrs.get("WxaAppVersionInfo") else {
-             return;
-         };
-+        report.inventory_complete = Some(
-+            version_info
-+                .get("module_list")
-+                .is_some_and(|v| v.is_array())
-+                || version_info
-+                    .get("widget_list")
-+                    .is_some_and(|v| v.is_array()),
-+        );
-         let version = version_info
-             .get("AppVersion")
-             .and_then(value::as_u64)
-@@ -942,6 +979,7 @@ impl<'a> Wxa<'a> {
-         for (module, ptype, expected_md5) in candidates {
-             if !matches!(ptype, 4 | 23) && !options.all_packages {
-                 report.packages.push(PackageFile {
-+                    appid: appid.to_owned(),
-                     module: norm_module(&module),
-                     package_type: ptype,
-                     version,
-@@ -1017,33 +1055,35 @@ impl<'a> Wxa<'a> {
-                 let fetched = &fetched;
-                 let work = &work;
-                 let resolved = &resolved;
--                scope.spawn(move || loop {
--                    let index = {
--                        let guard = rx.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
--                        guard.recv()
--                    };
--                    let Ok(index) = index else { break };
--                    if cancelled(options) {
--                        break;
-+                scope.spawn(move || {
-+                    loop {
-+                        let index = {
-+                            let guard = rx.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
-+                            guard.recv()
-+                        };
-+                        let Ok(index) = index else { break };
-+                        if cancelled(options) {
-+                            break;
-+                        }
-+                        let (module, ptype, expected_md5) = &work[index];
-+                        let mut package = resolved[index].clone().unwrap_or_default();
-+                        package.module = norm_module(module);
-+                        package.package_type = *ptype;
-+                        package.version = version;
-+                        package.expected_md5 = expected_md5.clone();
-+                        let url = package.url.clone();
-+                        fetch_into(
-+                            &url,
-+                            out_dir,
-+                            appid,
-+                            &mut package,
-+                            options.cancel.as_deref(),
-+                        );
-+                        fetched
-+                            .lock()
-+                            .unwrap_or_else(|poisoned| poisoned.into_inner())
-+                            .push((index, package));
-                     }
--                    let (module, ptype, expected_md5) = &work[index];
--                    let mut package = resolved[index].clone().unwrap_or_default();
--                    package.module = norm_module(module);
--                    package.package_type = *ptype;
--                    package.version = version;
--                    package.expected_md5 = expected_md5.clone();
--                    let url = package.url.clone();
--                    fetch_into(
--                        &url,
--                        out_dir,
--                        appid,
--                        &mut package,
--                        options.cancel.as_deref(),
--                    );
--                    fetched
--                        .lock()
--                        .unwrap_or_else(|poisoned| poisoned.into_inner())
--                        .push((index, package));
-                 });
-             }
-             for index in 0..resolved.len() {
-@@ -1161,6 +1201,82 @@ impl<'a> Wxa<'a> {
-         report.missing_sub_packages.push(module.to_owned());
-     }
- 
-+    /// One batchget round; the caller picks the entry it wants.
-+    fn fill_external(
-+        &self,
-+        out_dir: &Path,
-+        options: &DownloadOptions,
-+        report: &mut DownloadReport,
-+    ) {
-+        if !options.all_packages {
-+            for package in &mut report.other_packages {
-+                package.skipped = true;
-+            }
-+            return;
-+        }
-+        let dependencies: Vec<_> = report
-+            .packages
-+            .iter()
-+            .filter(|p| p.error.is_empty())
-+            .flat_map(|p| p.plugin_dependencies.clone())
-+            .collect();
-+        for dependency in dependencies {
-+            if let Some(package) = report.other_packages.iter_mut().find(|p| {
-+                p.appid == dependency.appid
-+                    && p.version == dependency.version
-+                    && p.package_type == 6
-+                    && is_main_module(&p.module)
-+            }) {
-+                package.expected_md5 = dependency.md5.clone();
-+                continue;
-+            }
-+            if cancelled(options) {
-+                return;
-+            }
-+            let mut plugin_options = options.clone();
-+            plugin_options.appid = dependency.appid.clone();
-+            plugin_options.username.clear();
-+            plugin_options.version = dependency.version;
-+            let mut package = self
-+                .batchget(&plugin_options, "", 6, dependency.version, 0)
-+                .ok()
-+                .and_then(|entries| {
-+                    entries
-+                        .into_iter()
-+                        .find(|p| p.error.is_empty() && !p.url.is_empty())
-+                })
-+                .unwrap_or_else(|| PackageFile {
-+                    error: "no address for declared plugin".to_owned(),
-+                    error_code: Some("external_address_missing".to_owned()),
-+                    ..PackageFile::default()
-+                });
-+            package.appid = dependency.appid;
-+            package.version = dependency.version;
-+            package.package_type = 6;
-+            package.expected_md5 = dependency.md5;
-+            remember_external(report, package);
-+        }
-+        for package in &mut report.other_packages {
-+            if cancelled(options) {
-+                return;
-+            }
-+            if !artifact::valid_appid(&package.appid) {
-+                package.error = "invalid external package owner".to_owned();
-+                package.error_code = Some("invalid_owner".to_owned());
-+                continue;
-+            }
-+            let directory = out_dir.join("external").join(&package.appid);
-+            if std::fs::create_dir_all(&directory).is_err() {
-+                package.error = "cannot create external package directory".to_owned();
-+                package.error_code = Some("write_failed".to_owned());
-+                continue;
-+            }
-+            let owner = package.appid.clone();
-+            let url = package.url.clone();
-+            fetch_into(&url, &directory, &owner, package, options.cancel.as_deref());
-+        }
-+    }
-+
-     /// One batchget round; the caller picks the entry it wants.
-     fn batchget(
-         &self,
-@@ -1204,6 +1320,7 @@ impl<'a> Wxa<'a> {
-             .map(|entry| {
-                 let ret = entry.ret.unwrap_or(-1);
-                 PackageFile {
-+                    appid: appid.to_owned(),
-                     module: module.to_owned(),
-                     package_type,
-                     version: entry.field24.unwrap_or(0) as u32,
-@@ -1315,7 +1432,9 @@ impl<'a> Wxa<'a> {
-         }
-         let code = response.code.unwrap_or_default();
-         if code.is_empty() {
--            return Err(Error::Protocol("js-login returned an empty code".to_owned()));
-+            return Err(Error::Protocol(
-+                "js-login returned an empty code".to_owned(),
-+            ));
-         }
-         Ok(code)
-     }
-@@ -2001,11 +2120,7 @@ fn fix_qbase_headers(json: &str) -> Option<String> {
-         cur = v;
-         changed = true;
-     }
--    if changed {
--        Some(cur)
--    } else {
--        None
--    }
-+    if changed { Some(cur) } else { None }
  }
- 
- fn fix_wx_app_version(json: &str) -> Option<String> {
-@@ -2031,11 +2146,7 @@ fn fix_wx_app_version(json: &str) -> Option<String> {
-             changed = true;
-         }
-     }
--    if changed {
--        Some(cur)
--    } else {
--        None
--    }
-+    if changed { Some(cur) } else { None }
- }
- 
- fn fix_sdk_fingerprint(json: &str) -> Option<String> {
-@@ -2073,11 +2184,7 @@ fn fix_sdk_fingerprint(json: &str) -> Option<String> {
-             changed = true;
-         }
-     }
--    if changed {
--        Some(cur)
--    } else {
--        None
--    }
-+    if changed { Some(cur) } else { None }
- }
- 
- /// Replace one length-delimited field wholesale with `new_bytes`, preserving every other field.
-@@ -2530,6 +2637,50 @@ fn is_main_module(module: &str) -> bool {
-     normalized.is_empty() || normalized.eq_ignore_ascii_case("__APP__")
- }
- 
-+fn remember_external(report: &mut DownloadReport, package: PackageFile) {
-+    if let Some(previous) = report.other_packages.iter_mut().find(|p| {
-+        p.appid == package.appid
-+            && (norm_module(&p.module) == norm_module(&package.module)
-+                || (is_main_module(&p.module) && is_main_module(&package.module)))
-+            && p.package_type == package.package_type
-+            && p.version == package.version
-+    }) {
-+        report.other_package_duplicates += 1;
-+        if previous.is_zstd && !package.is_zstd {
-+            *previous = package;
-+        }
-+    } else {
-+        report.other_packages.push(package);
-+    }
-+}
 +
-+fn digest(bytes: &[u8]) -> String {
-+    use md5::Digest as _;
-+    hex_encode(&md5::Md5::digest(bytes))
-+}
-+
-+fn verify_expected_hashes(report: &mut DownloadReport) {
-+    for package in report
-+        .packages
-+        .iter_mut()
-+        .chain(report.other_packages.iter_mut())
-+    {
-+        if package.expected_md5.is_empty()
-+            || package.saved_path.is_empty()
-+            || !package.error.is_empty()
-+        {
-+            continue;
-+        }
-+        if package.expected_md5.len() != 32
-+            || !package.expected_md5.bytes().all(|b| b.is_ascii_hexdigit())
-+            || !package.md5.eq_ignore_ascii_case(&package.expected_md5)
-+        {
-+            package.error = "package MD5 does not match the service inventory".to_owned();
-+            package.error_code = Some("md5_mismatch".to_owned());
-+        }
-+    }
-+}
-+
- /// Downloads one URL, decompresses and validates it, and writes it under its stable name.
- fn fetch_into(
-     url: &str,
-@@ -2540,6 +2691,7 @@ fn fetch_into(
- ) {
-     if url.is_empty() {
-         package.error = "no download address".to_owned();
-+        package.error_code = Some("address_missing".to_owned());
-         return;
-     }
-     // A dropped connection or a truncated body is worth another try before the package is
-@@ -2570,20 +2722,27 @@ fn fetch_into(
-                 } else {
-                     raw
-                 };
--                match check_wxapkg(&bytes) {
--                    Ok(()) => break bytes,
-+                match artifact::inspect(&bytes, package.package_type, &package.expected_md5) {
-+                    Ok(info) => {
-+                        package.artifact_kind = Some(info.kind);
-+                        package.source_map_count = info.source_map_count;
-+                        package.plugin_dependencies = info.plugins;
-+                        break bytes;
-+                    }
-                     Err(err) if attempt < FETCH_ATTEMPTS => {
-                         let _ = err;
-                         std::thread::sleep(std::time::Duration::from_millis(300 * attempt as u64));
-                     }
-                     Err(err) => {
-                         package.error = err;
-+                        package.error_code = Some("unsupported_artifact".to_owned());
-                         return;
-                     }
-                 }
-             }
-             Err(Error::Cancelled) => {
-                 package.error = "cancelled".to_owned();
-+                package.error_code = Some("cancelled".to_owned());
-                 return;
-             }
-             Err(err) if attempt < FETCH_ATTEMPTS => {
-@@ -2592,26 +2751,48 @@ fn fetch_into(
-             }
-             Err(err) => {
-                 package.error = format!("download failed after {attempt} attempts: {err}");
-+                package.error_code = Some("network_failed".to_owned());
-                 return;
-             }
-         }
-     };
-+    let md5 = digest(&bytes);
-+    if !package.expected_md5.is_empty() && !md5.eq_ignore_ascii_case(&package.expected_md5) {
-+        package.error = "package MD5 does not match the service inventory".to_owned();
-+        package.error_code = Some("md5_mismatch".to_owned());
-+        return;
-+    }
-     let name = package_name(appid, &package.module, package.package_type);
-+    let name = match package.artifact_kind {
-+        Some(ArtifactKind::SourceMapBundle) => name.replace(".wxapkg", ".sourcemaps.pb"),
-+        Some(ArtifactKind::AppConfig) => name.replace(".wxapkg", ".config.pb"),
-+        Some(ArtifactKind::ConfigStub) => name.replace(".wxapkg", ".stub"),
-+        _ => name,
-+    };
-     let path = out_dir.join(name);
--    if let Err(err) = std::fs::write(&path, &bytes) {
-+    use std::io::Write as _;
-+    let written = (|| -> std::io::Result<()> {
-+        let mut temporary = tempfile::NamedTempFile::new_in(out_dir)?;
-+        temporary.write_all(&bytes)?;
-+        temporary.persist(&path).map_err(|e| e.error)?;
-+        Ok(())
++fn run_accounts(remote: &Remote, args: &AccountArgs, cli: &Cli) -> ExitCode {
++    let result: Result<serde_json::Value, RemoteError> = (|| {
++        Ok(match &args.action {
++            AccountAction::List => {
++                let selected = remote.account()?.and_then(|a| a.openid);
++                let accounts: Vec<_> = remote.accounts()?.into_iter().map(|account| serde_json::json!({
++                    "id": account.openid, "nickName": account.nick_name, "status": account.state,
++                    "selected": account.openid == selected, "updatedAt": account.updated_at,
++                })).collect();
++                serde_json::json!({"accounts":accounts})
++            }
++            AccountAction::Select { openid } => {
++                if !remote.select_account(openid)? {
++                    return Err(RemoteError::InvalidArgument("unknown account".into()));
++                }
++                serde_json::json!({"selected":true,"id":openid})
++            }
++            AccountAction::Delete { openid, yes } => {
++                if !yes {
++                    return Err(RemoteError::InvalidArgument(
++                        "account deletion requires --yes".into(),
++                    ));
++                }
++                if !remote.delete_account_by_openid(openid)? {
++                    return Err(RemoteError::InvalidArgument("unknown account".into()));
++                }
++                serde_json::json!({"deleted":true,"id":openid})
++            }
++        })
 +    })();
-+    if let Err(err) = written {
-         package.error = format!("write failed: {err}");
-+        package.error_code = Some("write_failed".to_owned());
-         return;
-     }
--    use md5::Digest as _;
--    let mut hasher = md5::Md5::new();
--    hasher.update(&bytes);
--    package.md5 = hex_encode(&hasher.finalize());
-+    package.appid = appid.to_owned();
-+    package.md5 = md5;
-+    package.error.clear();
-+    package.error_code = None;
-     package.size = bytes.len() as u64;
-     package.saved_path = path.display().to_string();
- }
++    match result {
++        Ok(data) => emit_success("accounts", cli.json, data, |data| println!("{data}")),
++        Err(error) => fail("accounts", cli, &error),
++    }
++}
+diff --git a/crates/wx-dump-cli/src/main.rs b/crates/wx-dump-cli/src/main.rs
+index 1446286..e1c4fe2 100644
+--- a/crates/wx-dump-cli/src/main.rs
++++ b/crates/wx-dump-cli/src/main.rs
+@@ -112,6 +112,18 @@ pub enum Command {
+     #[cfg(feature = "remote")]
+     AccountStatus,
  
- /// How many times one package body is fetched before it is reported as failed.
- const FETCH_ATTEMPTS: usize = 3;
-+const MAX_ARTIFACT_BYTES: usize = 512 * 1024 * 1024;
- 
- /// Plain HTTPS fetch with the downloader's user agent.
- ///
-@@ -2638,6 +2819,9 @@ fn http_get(url: &str, cancel: Option<&std::sync::atomic::AtomicBool>) -> Result
-             break;
++    /// List, select or explicitly delete remembered accounts.
++    #[cfg(feature = "remote")]
++    Accounts(commands::ilink::AccountArgs),
++
++    /// Search Mini Programs in the application-store catalogue.
++    #[cfg(feature = "remote")]
++    CatalogSearch(commands::ilink::SearchArgs),
++
++    /// Search WeChat natively (including macOS), without a Windows search executable.
++    #[cfg(feature = "remote")]
++    WechatSearch(commands::ilink::WechatSearchArgs),
++
+     /// Log in with a WeChat scan; a confirmed login replaces the current account.
+     #[cfg(feature = "remote")]
+     Login {
+@@ -505,10 +517,7 @@ fn main() -> ProcExit {
+             if let Some(dir) = workspace {
+                 argv.push(format!("--workspace={}", dir.display()));
+             }
+-            return run_mode(
+-                Mode { server: true },
+-                argv,
+-            );
++            return run_mode(Mode { server: true }, argv);
          }
-         bytes.extend_from_slice(&chunk[..read]);
-+        if bytes.len() > MAX_ARTIFACT_BYTES {
-+            return Err(Error::Network("response exceeds 512 MiB".to_owned()));
-+        }
-     }
-     Ok(bytes)
- }
-@@ -2656,29 +2840,19 @@ fn zstd_stream_decode(bytes: &[u8]) -> std::result::Result<Vec<u8>, String> {
-     let mut out = Vec::new();
-     zstd::stream::read::Decoder::new(bytes)
-         .map_err(|err| err.to_string())?
-+        .take((MAX_ARTIFACT_BYTES + 1) as u64)
-         .read_to_end(&mut out)
-         .map_err(|err| err.to_string())?;
-+    if out.len() > MAX_ARTIFACT_BYTES {
-+        return Err("decompressed response exceeds 512 MiB".to_owned());
-+    }
-     Ok(out)
- }
- 
- /// Validates the standard wxapkg marks.
-+#[cfg(test)]
- fn check_wxapkg(bytes: &[u8]) -> std::result::Result<(), String> {
--    if bytes.len() < 18 {
--        return Err(format!("too small to be a wxapkg ({} bytes)", bytes.len()));
--    }
--    if bytes[0] != 0xBE {
--        return Err(format!(
--            "first mark 0x{:02x}, not a standard wxapkg",
--            bytes[0]
--        ));
--    }
--    if bytes[13] != 0xED {
--        return Err(format!(
--            "last mark 0x{:02x}, not a standard wxapkg",
--            bytes[13]
--        ));
--    }
--    Ok(())
-+    artifact::check_wxapkg(bytes)
- }
- 
- /// Stable package file name: `{appid}[_{module}][_t{type}].wxapkg`.
-@@ -3122,6 +3296,82 @@ mod tests {
-         pkg[0] = 0x00;
-         assert!(check_wxapkg(&pkg).is_err());
-         assert!(check_wxapkg(&[0xBE]).is_err());
-+        let mut v1 = vec![0u8; 22];
-+        v1[0] = 0xbe;
-+        v1[1..5].copy_from_slice(&1u32.to_be_bytes());
-+        v1[17] = 0xed;
-+        assert!(check_wxapkg(&v1).is_ok());
-+        v1[17] = 0;
-+        v1[13] = 0xed;
-+        assert!(check_wxapkg(&v1).is_err());
-+    }
-+
-+    #[test]
-+    fn foreign_packages_deduplicate_by_owner_module_type_and_version() {
-+        let mut report = DownloadReport::default();
-+        let make = |owner: &str, version, is_zstd| PackageFile {
-+            appid: owner.to_owned(),
-+            module: "/plugin/".to_owned(),
-+            package_type: 6,
-+            version,
-+            is_zstd,
-+            ..PackageFile::default()
-+        };
-+        remember_external(&mut report, make("wx0123456789abcdef", 7, true));
-+        remember_external(&mut report, make("wx0123456789abcdef", 7, false));
-+        remember_external(&mut report, make("wx0123456789abcdef", 8, false));
-+        remember_external(&mut report, make("wx1111111111111111", 7, false));
-+        assert_eq!(report.other_packages.len(), 3);
-+        assert_eq!(report.other_package_duplicates, 1);
-+        assert!(!report.other_packages[0].is_zstd);
-+    }
-+
-+    #[test]
-+    fn known_empty_stubs_are_saved_atomically_and_md5_mismatches_are_failures() {
-+        use std::io::{Read, Write};
-+        let serve = |body: Vec<u8>| {
-+            let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-+            let url = format!("http://{}/artifact", listener.local_addr().unwrap());
-+            let worker = std::thread::spawn(move || {
-+                let (mut stream, _) = listener.accept().unwrap();
-+                stream.read(&mut [0u8; 4096]).unwrap();
-+                write!(
-+                    stream,
-+                    "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
-+                    body.len()
-+                )
-+                .unwrap();
-+                stream.write_all(&body).unwrap();
-+            });
-+            (url, worker)
-+        };
-+        let dir = tempfile::tempdir().unwrap();
-+        let (url, worker) = serve(vec![]);
-+        let mut stub = PackageFile {
-+            package_type: 28,
-+            expected_md5: "d41d8cd98f00b204e9800998ecf8427e".to_owned(),
-+            ..PackageFile::default()
-+        };
-+        fetch_into(&url, dir.path(), "wx0123456789abcdef", &mut stub, None);
-+        worker.join().unwrap();
-+        assert_eq!(stub.artifact_kind, Some(ArtifactKind::ConfigStub));
-+        assert!(stub.error.is_empty());
-+        assert!(stub.saved_path.ends_with(".stub"));
-+        assert_eq!(std::fs::read(&stub.saved_path).unwrap().len(), 0);
-+        let mut data = vec![0u8; 18];
-+        data[0] = 0xbe;
-+        data[13] = 0xed;
-+        let (url, worker) = serve(data);
-+        let mut bad = PackageFile {
-+            package_type: 4,
-+            expected_md5: "00000000000000000000000000000000".to_owned(),
-+            ..PackageFile::default()
-+        };
-+        fetch_into(&url, dir.path(), "wx0123456789abcdef", &mut bad, None);
-+        worker.join().unwrap();
-+        assert_eq!(bad.error_code.as_deref(), Some("md5_mismatch"));
-+        assert!(bad.saved_path.is_empty());
-+        assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 1);
-     }
- 
-     #[test]
-diff --git a/docs/cli.md b/docs/cli.md
-index 74b42e1..c752af0 100644
---- a/docs/cli.md
-+++ b/docs/cli.md
-@@ -184,7 +184,15 @@ wx-dump login check-qr --session <session>   # → waiting/scanned/confirmed/…
- type 0/22 是资源全量包，实测会包含同一程序的 `app-service.js`、页面，以及按需加载的
- `chunk_*.appservice.js` / `chunk_*.webview.js`（某样本：代码包 56.0 MiB，全量 154.5 MiB，
- 2.76 倍）。不下载它们不影响打开与还原；只有需要分析动态 chunk / 静态资源时才加
--`--all-packages`。type 8/15/28 是 0 字节的配置桩。
-+`--all-packages`。不能仅凭 type 8/15/28 把条目视为 0 字节配置桩：当前实测 type 8 是
-+protobuf Source Map 容器，type 28 是 protobuf 应用配置（包含已声明插件）。组件校验
-+实际结构及清单提供的 MD5 后，分别保存为 `.sourcemaps.pb` / `.config.pb`；空配置桩
-+只有在响应确实为空且清单提供空内容 MD5 时才接受为 `.stub`。未知格式仍明确失败。
-+
-+全量模式会按所属 AppID / 模块 / 类型 / 版本去重外部插件，优先普通传输变体，补取
-+配置已声明但预获取清单遗漏的插件地址，并保存到 `external/<插件AppID>/`。
-+JSON 额外提供 `artifact_kind`、`error_code`、所属 `appid`、`source_map_count`、
-+`plugin_dependencies`、`other_package_duplicates` 及 `inventory_complete`。
- 
- ## 环境变量
- 
+         Command::Completions { .. } => unreachable!("handled before dispatch"),
+         Command::Scan(args) => commands::cmd_scan(args, &cli),
+@@ -518,6 +527,25 @@ fn main() -> ProcExit {
+         Command::Verify(args) => commands::cmd_verify(args, &cli),
+         Command::Doctor => commands::cmd_doctor(&cli),
+         #[cfg(feature = "remote")]
++        Command::Accounts(args) => commands::ilink::run(
++            &commands::ilink::IlinkArgs::new(commands::ilink::IlinkCommand::Accounts(args.clone())),
++            &cli,
++        ),
++        #[cfg(feature = "remote")]
++        Command::CatalogSearch(args) => commands::ilink::run(
++            &commands::ilink::IlinkArgs::new(commands::ilink::IlinkCommand::CatalogSearch(
++                args.clone(),
++            )),
++            &cli,
++        ),
++        #[cfg(feature = "remote")]
++        Command::WechatSearch(args) => commands::ilink::run(
++            &commands::ilink::IlinkArgs::new(commands::ilink::IlinkCommand::WechatSearch(
++                args.clone(),
++            )),
++            &cli,
++        ),
++        #[cfg(feature = "remote")]
+         Command::AccountStatus => commands::ilink::run(
+             &commands::ilink::IlinkArgs::new(commands::ilink::IlinkCommand::Status),
+             &cli,
+diff --git a/crates/wx-dump-mcp/src/tools.rs b/crates/wx-dump-mcp/src/tools.rs
+index 139610e..938001c 100644
+--- a/crates/wx-dump-mcp/src/tools.rs
++++ b/crates/wx-dump-mcp/src/tools.rs
+@@ -501,6 +501,7 @@ fn ilink_download(arguments: &Value) -> Result<String, String> {
+         .join(wx_dump_core::paths::sanitize_segment(&folder))
+         .join("wxapkg");
+     let params = wx_dump_remote::DownloadOptions {
++        resume: false,
+         all_packages: flag(arguments, "allPackages", false),
+         concurrency: arguments
+             .get("concurrency")
 diff --git a/crates/wx-dump-remote/src/artifact.rs b/crates/wx-dump-remote/src/artifact.rs
 new file mode 100644
 index 0000000..1278cc0
@@ -1053,3 +638,1576 @@ index 0000000..1278cc0
 +        }
 +    }
 +}
+diff --git a/crates/wx-dump-remote/src/catalog.rs b/crates/wx-dump-remote/src/catalog.rs
+new file mode 100644
+index 0000000..6720d20
+--- /dev/null
++++ b/crates/wx-dump-remote/src/catalog.rs
+@@ -0,0 +1,206 @@
++//! Bounded application-store keyword search. Credentials never leave the native component.
++use crate::{Error, Remote, Result};
++use serde_json::{json, Value};
++use std::{collections::HashSet, io::Read, time::Duration};
++
++const ENDPOINT: &str = "https://yybadaccess.3g.qq.com/v2/dynamicard_pcyyb?scene=search_result";
++const LIMIT: u64 = 16 * 1024 * 1024;
++
++fn percent(value: &str) -> String {
++    value
++        .bytes()
++        .map(|b| {
++            if b.is_ascii_alphanumeric() || b"-._~".contains(&b) {
++                (b as char).to_string()
++            } else {
++                format!("%{b:02X}")
++            }
++        })
++        .collect()
++}
++
++pub fn search(remote: &Remote, keyword: &str, limit: usize) -> Result<Value> {
++    let keyword = keyword.trim();
++    if keyword.is_empty()
++        || keyword.chars().count() > 200
++        || keyword.chars().any(char::is_control)
++        || !(1..=100).contains(&limit)
++    {
++        return Err(Error::InvalidArgument(
++            "keyword requires 1..200 characters; limit 1..100".into(),
++        ));
++    }
++    let account = remote.keepalive_current()?;
++    let credentials = account
++        .session
++        .as_ref()
++        .and_then(|s| s.ual.as_ref())
++        .ok_or_else(|| Error::NotLoggedIn("missing application-store authorization".into()))?;
++    if credentials.access_token.is_empty() || credentials.open_id.is_empty() {
++        return Err(Error::NotLoggedIn(
++            "missing application-store authorization".into(),
++        ));
++    }
++    let guid = credentials
++        .cookies
++        .iter()
++        .find(|(k, _)| k == "guid")
++        .map(|(_, v)| v.as_str())
++        .unwrap_or("");
++    let mut list_s = serde_json::Map::new();
++    for (key, value) in [
++        ("keyword", keyword),
++        ("region", "CN"),
++        ("supplyId", "2100100018"),
++        ("wx_sdk_version", "5.10.7300.414"),
++        ("architecture", "x64"),
++    ] {
++        list_s.insert(key.into(), json!({"repStr": [value]}));
++    }
++    let mut list_i = serde_json::Map::new();
++    for (key, value) in [
++        ("international", 0),
++        ("client_type", 0),
++        ("oem_type", 0),
++        ("multi_oaid_switch", 1),
++        ("wechat_authorization_status", 1),
++        ("support_wechat_playable_ad", 1),
++    ] {
++        list_i.insert(key.into(), json!({"repInt": [value]}));
++    }
++    let body = json!({"head": {"cmd": "dynamicard_pcyyb", "userInfo": {"guid": guid, "qimei36": ""},
++        "authInfo": {"businessId": "AuthName", "qqOpenId": "", "A2": "", "weixinOpenId": credentials.open_id, "weixinAccessToken": credentials.access_token, "authType": 2},
++        "hostAppInfo": {"versionName": "5.7700.6773", "scene": "search_result"}},
++        "body": {"bid": "yybpcclient", "preview": false, "layout": "", "listS": list_s, "listI": list_i, "offset": 0, "size": 3, "trace": false}});
++    let mut cookies: Vec<_> = credentials
++        .cookies
++        .iter()
++        .filter(|(k, _)| !matches!(k.as_str(), "openid" | "accesstoken"))
++        .map(|(k, v)| format!("{}={}", percent(k), percent(v)))
++        .collect();
++    cookies.push(format!("openid={}", percent(&credentials.open_id)));
++    cookies.push(format!(
++        "accesstoken={}",
++        percent(&credentials.access_token)
++    ));
++    let response = crate::oauth::agent_no_redirects(Duration::from_secs(25))?
++        .post(ENDPOINT)
++        .set("Content-Type", "application/x-www-form-urlencoded")
++        .set("Cookie", &cookies.join("; "))
++        .set("Origin", "https://pc.yyb.qq.com")
++        .set("Referer", "https://pc.yyb.qq.com/")
++        .set("User-Agent", "Mozilla/5.0")
++        .send_string(&body.to_string())
++        .map_err(|_| Error::Network("application-store search transport failed".into()))?;
++    if response.status() != 200 {
++        return Err(Error::Upstream(
++            "application-store search HTTP failure".into(),
++        ));
++    }
++    let mut bytes = Vec::new();
++    response
++        .into_reader()
++        .take(LIMIT + 1)
++        .read_to_end(&mut bytes)
++        .map_err(|_| Error::Network("application-store response read failed".into()))?;
++    if bytes.len() as u64 > LIMIT {
++        return Err(Error::Protocol(
++            "application-store response exceeds 16 MiB".into(),
++        ));
++    }
++    let value = serde_json::from_slice(&bytes)
++        .map_err(|_| Error::Protocol("invalid application-store search JSON".into()))?;
++    normalize(&value, keyword, limit)
++}
++
++fn appid(value: &str) -> bool {
++    value.len() == 18
++        && value.starts_with("wx")
++        && value[2..].bytes().all(|b| b.is_ascii_hexdigit())
++}
++fn number(value: &Value) -> Option<i64> {
++    value.as_i64().or_else(|| value.as_str()?.parse().ok())
++}
++fn errors(value: &Value) -> bool {
++    match value {
++        Value::Null => false,
++        Value::Bool(v) => *v,
++        Value::Array(v) => !v.is_empty(),
++        Value::Object(v) => !v.is_empty(),
++        Value::String(v) => !v.is_empty(),
++        Value::Number(v) => v.as_i64() != Some(0),
++    }
++}
++pub fn normalize(value: &Value, keyword: &str, limit: usize) -> Result<Value> {
++    let invalid = || Error::Protocol("application-store search envelope or cards invalid".into());
++    if value["ret"].as_i64() != Some(0) {
++        return Err(Error::Upstream("application-store search rejected".into()));
++    }
++    let data = &value["data"];
++    if errors(&data["errors"]) {
++        return Err(invalid());
++    }
++    let components = data["components"].as_array().ok_or_else(invalid)?;
++    let (offset, size, total) = (
++        number(&data["offset"]).ok_or_else(invalid)?,
++        number(&data["size"]).ok_or_else(invalid)?,
++        number(&data["total"]).ok_or_else(invalid)?,
++    );
++    if offset < 0 || size <= 0 || total < 0 {
++        return Err(invalid());
++    }
++    let mut seen = HashSet::new();
++    let mut rows = Vec::new();
++    let mut cards = 0;
++    for card in components {
++        if card["cardId"] != "SearchResult" {
++            continue;
++        }
++        cards += 1;
++        if errors(&card["errors"]) || errors(&card["sourceErrors"]) {
++            return Err(invalid());
++        }
++        for item in card["data"]["itemData"].as_array().ok_or_else(invalid)? {
++            if !item.is_object() {
++                return Err(invalid());
++            }
++            let id = item["pkg_name"].as_str().unwrap_or("");
++            let kind = number(&item["game_type"]);
++            if !appid(id) || !matches!(kind, Some(2 | 3)) || !seen.insert(id.to_owned()) {
++                continue;
++            }
++            let name = item["name"].as_str().unwrap_or("");
++            rows.push(json!({"appid": id, "name": name, "kind": if kind == Some(2) { "mini_game" } else { "mini_program" },
++                "match": if id == keyword {"appid"} else if name.to_lowercase().contains(&keyword.to_lowercase()) {"name"} else {"recommended"}}));
++        }
++    }
++    if cards == 0 {
++        return Err(invalid());
++    }
++    let available = rows.len();
++    rows.truncate(limit);
++    Ok(
++        json!({"items": rows, "available": available, "truncated": available > limit, "catalogExhaustive": false,
++        "pagination": {"unit": "cards", "offset": offset, "size": size, "total": total}}),
++    )
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++    #[test]
++    fn validates_and_deduplicates_cards() {
++        let item = json!({"pkg_name":"wx0123456789abcdef","name":"测试游戏","game_type":2,"token":"must-not-return"});
++        let data = json!({"ret":0,"data":{"offset":0,"size":3,"total":3,"components":[{"cardId":"SearchResult","data":{"itemData":[item.clone(),item,{"pkg_name":"android.app","game_type":1}]}}]}});
++        let out = normalize(&data, "测试", 10).unwrap();
++        assert_eq!(out["items"].as_array().unwrap().len(), 1);
++        assert_eq!(out["items"][0]["match"], "name");
++        assert!(!out.to_string().contains("must-not-return"));
++        assert!(normalize(&json!({"ret":0,"data":{}}), "test", 10).is_err());
++    }
++    #[test]
++    fn validates_keywords_without_authorization() {
++        assert_eq!(percent("a b;=中"), "a%20b%3B%3D%E4%B8%AD");
++        assert!(!appid("wx0123456789abcde/"));
++    }
++}
+diff --git a/crates/wx-dump-remote/src/lib.rs b/crates/wx-dump-remote/src/lib.rs
+index ae8e268..99cd6e3 100644
+--- a/crates/wx-dump-remote/src/lib.rs
++++ b/crates/wx-dump-remote/src/lib.rs
+@@ -28,16 +28,20 @@ use std::collections::HashMap;
+ use std::sync::{Arc, Mutex, OnceLock};
+ 
+ pub mod account;
++pub mod artifact;
++pub mod catalog;
+ pub mod challenge;
+ pub mod error;
+ pub mod ilink;
+ pub mod meta;
+ pub mod oauth;
+ pub mod pb;
++mod resume;
+ pub mod sec;
+ pub mod session;
+ pub mod store;
+ pub mod ual;
++pub mod wechat_search;
+ pub mod wxa;
+ 
+ pub use account::{Account, AccountState};
+@@ -212,16 +216,18 @@ impl Remote {
+     }
+ 
+     pub fn keepalive_current_with(&self, ahead_secs: i64) -> Result<Account> {
+-        let current = self.store.account()?
+-            .ok_or_else(|| Error::InvalidArgument("no signed-in account to keep alive".to_owned()))?;
++        let current = self.store.account()?.ok_or_else(|| {
++            Error::InvalidArgument("no signed-in account to keep alive".to_owned())
++        })?;
+         let openid = match &current.openid {
+             Some(id) if !id.trim().is_empty() => id.clone(),
+             _ => "current".to_owned(),
+         };
+         let account_lock = keepalive_lock(&openid);
+         let _guard = account_lock.lock().unwrap_or_else(|err| err.into_inner());
+-        let mut account = self.store.account()?
+-            .ok_or_else(|| Error::InvalidArgument("no signed-in account to keep alive".to_owned()))?;
++        let mut account = self.store.account()?.ok_or_else(|| {
++            Error::InvalidArgument("no signed-in account to keep alive".to_owned())
++        })?;
+         self.keepalive_account(&mut account, ahead_secs)?;
+         Ok(account)
+     }
+@@ -237,14 +243,21 @@ impl Remote {
+             let openid = match &account.openid {
+                 Some(id) if !id.trim().is_empty() => Some(id.clone()),
+                 _ => None,
+-            }.or_else(|| account.session.as_ref()
+-                .and_then(|session| session.ual.as_ref())
+-                .map(|ual| ual.open_id.clone())
+-                .filter(|id| !id.trim().is_empty()))
+-                .unwrap_or_else(|| "unknown".to_owned());
++            }
++            .or_else(|| {
++                account
++                    .session
++                    .as_ref()
++                    .and_then(|session| session.ual.as_ref())
++                    .map(|ual| ual.open_id.clone())
++                    .filter(|id| !id.trim().is_empty())
++            })
++            .unwrap_or_else(|| "unknown".to_owned());
+             let account_lock = keepalive_lock(&openid);
+             let guard = account_lock.lock().unwrap_or_else(|err| err.into_inner());
+-            let result = self.keepalive_account(&mut account, ahead_secs).map(|()| account.clone());
++            let result = self
++                .keepalive_account(&mut account, ahead_secs)
++                .map(|()| account.clone());
+             drop(guard);
+             out.push(result);
+         }
+@@ -253,12 +266,18 @@ impl Remote {
+ 
+     fn keepalive_account(&self, account: &mut Account, ahead_secs: i64) -> Result<()> {
+         let now = store::now();
+-        let session = account.session.clone()
++        let session = account
++            .session
++            .clone()
+             .ok_or_else(|| Error::InvalidArgument("account has no iLink session".to_owned()))?;
+-        let mut credentials = session.ual.clone()
++        let mut credentials = session
++            .ual
++            .clone()
+             .ok_or_else(|| Error::InvalidArgument("account has no UAL credentials".to_owned()))?;
+ 
+-        let deadline = credentials.expires_at.max(session.update_time + credentials.expires_in);
++        let deadline = credentials
++            .expires_at
++            .max(session.update_time + credentials.expires_in);
+         if deadline > now + ahead_secs {
+             // Nothing to do yet; the server checks often and refreshes early,
+             // not on a fixed "rotate every tick" schedule.
+@@ -278,7 +297,9 @@ impl Remote {
+ 
+         // Save the rotated credentials BEFORE doing any further network work.
+         // A later buffer failure must never lose the new access token.
+-        let mut session = account.session.take()
++        let mut session = account
++            .session
++            .take()
+             .ok_or_else(|| Error::InvalidArgument("account has no iLink session".to_owned()))?;
+         session.ual = Some(credentials.clone());
+         account.session = Some(session);
+@@ -290,7 +311,11 @@ impl Remote {
+         // Keepalive only renews credentials and the unconsumed WMPF ticket. It
+         // intentionally does not run ManualAuth: that rotates iLink session keys
+         // and can invalidate a launch already in progress.
+-        let device = if account.device.trim().is_empty() { "default".to_owned() } else { account.device.clone() };
++        let device = if account.device.trim().is_empty() {
++            "default".to_owned()
++        } else {
++            account.device.clone()
++        };
+         let launch_buffer = ual::login_buffer(&device, &credentials)?;
+         if let Some(session) = account.session.as_mut() {
+             session.launch_buffer = launch_buffer;
+@@ -316,6 +341,19 @@ impl Remote {
+         wxa::Wxa::new(&session).login_code(appid)
+     }
+ 
++    /// One native WeChat PC-homepage search; never imports the desktop client's login.
++    pub fn wechat_search(
++        &self,
++        keyword: &str,
++        limit: usize,
++        host_appid: &str,
++    ) -> Result<serde_json::Value> {
++        let keyword = wechat_search::validate(keyword, limit, host_appid)?;
++        let account = self.resolve_account()?;
++        let session = self.session_of(&account)?;
++        wechat_search::search(&Wxa::new(&session), keyword, limit, host_appid)
++    }
++
+     /// Makes a remembered account (by openid) the current one.
+     pub fn select_account(&self, openid: &str) -> Result<bool> {
+         self.store.select_account(openid)
+@@ -625,5 +663,4 @@ mod tests {
+         let err = remote.recent(1, 20).unwrap_err();
+         assert!(matches!(err, Error::SessionExpired(_)), "{err}");
+     }
+-
+ }
+diff --git a/crates/wx-dump-remote/src/resume.rs b/crates/wx-dump-remote/src/resume.rs
+new file mode 100644
+index 0000000..cc8e59d
+--- /dev/null
++++ b/crates/wx-dump-remote/src/resume.rs
+@@ -0,0 +1,181 @@
++//! Per-artifact local checkpoints: no CDN URLs or account data are persisted here.
++use crate::{artifact, wxa::PackageFile};
++use serde::{Deserialize, Serialize};
++use sha2::Digest;
++use std::{io::Write, path::Path};
++
++#[derive(Serialize, Deserialize)]
++struct Checkpoint {
++    schema_version: u32,
++    appid: String,
++    module: String,
++    package_type: u32,
++    version: u32,
++    md5: String,
++    sha256: String,
++}
++
++pub(crate) fn safe_file(path: &Path) -> bool {
++    match std::fs::symlink_metadata(path) {
++        Ok(meta) => {
++            #[cfg(unix)]
++            {
++                use std::os::unix::fs::MetadataExt;
++                if meta.nlink() != 1 {
++                    return false;
++                }
++            }
++            meta.is_file() && !meta.file_type().is_symlink()
++        }
++        Err(e) => e.kind() == std::io::ErrorKind::NotFound,
++    }
++}
++
++pub(crate) fn reuse(
++    directory: &Path,
++    base_name: &str,
++    appid: &str,
++    package: &mut PackageFile,
++) -> bool {
++    // A zero/unknown version without a current server hash is not a stable identity.
++    if package.version == 0 && package.expected_md5.is_empty() {
++        return false;
++    }
++    for suffix in [".wxapkg", ".sourcemaps.pb", ".config.pb", ".stub"] {
++        let path = directory.join(base_name.replace(".wxapkg", suffix));
++        let checkpoint = std::path::PathBuf::from(format!("{}.resume.json", path.display()));
++        if !safe_file(&path) || !safe_file(&checkpoint) {
++            continue;
++        }
++        let Some(meta) = std::fs::metadata(&path).ok() else {
++            continue;
++        };
++        if meta.len() > 512 * 1024 * 1024 {
++            continue;
++        }
++        let Some(cm) = std::fs::metadata(&checkpoint).ok() else {
++            continue;
++        };
++        if cm.len() > 16384 {
++            continue;
++        }
++        let Some(c) = std::fs::read(&checkpoint)
++            .ok()
++            .and_then(|v| serde_json::from_slice::<Checkpoint>(&v).ok())
++        else {
++            continue;
++        };
++        if c.schema_version != 1
++            || c.appid != appid
++            || c.module != package.module
++            || c.package_type != package.package_type
++            || c.version != package.version
++        {
++            continue;
++        }
++        let Ok(bytes) = std::fs::read(&path) else {
++            continue;
++        };
++        let md5 = crate::session::hex_encode(&md5::Md5::digest(&bytes));
++        let sha256 = crate::session::hex_encode(&sha2::Sha256::digest(&bytes));
++        if md5 != c.md5
++            || sha256 != c.sha256
++            || (!package.expected_md5.is_empty()
++                && !md5.eq_ignore_ascii_case(&package.expected_md5))
++        {
++            continue;
++        }
++        let Ok(info) = artifact::inspect(&bytes, package.package_type, &package.expected_md5)
++        else {
++            continue;
++        };
++        package.appid = appid.into();
++        package.md5 = md5;
++        package.size = bytes.len() as u64;
++        package.artifact_kind = Some(info.kind);
++        package.source_map_count = info.source_map_count;
++        package.plugin_dependencies = info.plugins;
++        package.saved_path = path.display().to_string();
++        package.error.clear();
++        package.error_code = None;
++        package.reused = true;
++        return true;
++    }
++    false
++}
++
++pub(crate) fn save(path: &Path, package: &PackageFile, bytes: &[u8]) {
++    let checkpoint = std::path::PathBuf::from(format!("{}.resume.json", path.display()));
++    if !safe_file(&checkpoint) {
++        return;
++    }
++    let c = Checkpoint {
++        schema_version: 1,
++        appid: package.appid.clone(),
++        module: package.module.clone(),
++        package_type: package.package_type,
++        version: package.version,
++        md5: package.md5.clone(),
++        sha256: crate::session::hex_encode(&sha2::Sha256::digest(bytes)),
++    };
++    let result = (|| -> std::io::Result<()> {
++        let mut file = tempfile::NamedTempFile::new_in(path.parent().unwrap())?;
++        file.write_all(&serde_json::to_vec(&c)?)?;
++        file.persist(checkpoint).map_err(|e| e.error)?;
++        Ok(())
++    })();
++    let _ = result; // A missing checkpoint only disables reuse, never weakens validation.
++}
++
++pub(crate) fn discard(path: &Path) {
++    let checkpoint = std::path::PathBuf::from(format!("{}.resume.json", path.display()));
++    if safe_file(&checkpoint) {
++        let _ = std::fs::remove_file(checkpoint);
++    }
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++    #[test]
++    fn reuse_checks_identity_hash_structure_and_current_server_hash() {
++        let dir = tempfile::tempdir().unwrap();
++        let mut p = PackageFile {
++            appid: "wx0123456789abcdef".into(),
++            version: 1,
++            package_type: 28,
++            ..Default::default()
++        };
++        let bytes = b"\x0a\x08portrait";
++        p.md5 = crate::session::hex_encode(&md5::Md5::digest(bytes));
++        let path = dir.path().join("test.config.pb");
++        std::fs::write(&path, bytes).unwrap();
++        save(&path, &p, bytes);
++        let owner = p.appid.clone();
++        assert!(reuse(dir.path(), "test.wxapkg", &owner, &mut p));
++        assert!(p.reused);
++        p.version = 2;
++        assert!(!reuse(dir.path(), "test.wxapkg", &owner, &mut p));
++        p.version = 1;
++        p.expected_md5 = "00000000000000000000000000000000".into();
++        assert!(!reuse(dir.path(), "test.wxapkg", &owner, &mut p));
++        p.expected_md5.clear();
++        std::fs::write(&path, b"corrupt").unwrap();
++        assert!(!reuse(dir.path(), "test.wxapkg", &owner, &mut p));
++    }
++    #[test]
++    fn unknown_version_and_hardlinks_are_not_reused() {
++        let dir = tempfile::tempdir().unwrap();
++        let path = dir.path().join("a");
++        std::fs::write(&path, b"a").unwrap();
++        std::fs::hard_link(&path, dir.path().join("b")).unwrap();
++        #[cfg(unix)]
++        assert!(!safe_file(&path));
++        assert!(!reuse(
++            dir.path(),
++            "a.wxapkg",
++            "wx0123456789abcdef",
++            &mut PackageFile::default()
++        ));
++    }
++}
+diff --git a/crates/wx-dump-remote/src/wechat_search.rs b/crates/wx-dump-remote/src/wechat_search.rs
+new file mode 100644
+index 0000000..6080d30
+--- /dev/null
++++ b/crates/wx-dump-remote/src/wechat_search.rs
+@@ -0,0 +1,299 @@
++//! Native PC-homepage search over the existing, independently authorized iLink session.
++//! Interoperability details were verified by read-only inspection of WeChat for macOS
++//! and the official wx-search distribution. No client injection or client keys are used.
++use crate::{pb, wxa::Wxa, Error, Result};
++use prost::Message;
++use rand::Rng;
++use serde_json::{json, Value};
++use std::{
++    collections::HashSet,
++    time::{SystemTime, UNIX_EPOCH},
++};
++
++pub(crate) const CGI: &str = "/cgi-bin/mmbiz-bin/wxabusiness/pcmsgchannel";
++pub const DEFAULT_APPID: &str = "wxd44977328b36e647";
++const MAX_RESPONSE: usize = 16 * 1024 * 1024;
++
++#[derive(Clone, PartialEq, Message)]
++struct PcMsgRequest {
++    #[prost(bytes = "vec", optional, tag = "2")]
++    msg_data: Option<Vec<u8>>,
++}
++
++// Both the runtime wrapper and WxaPcMsgChannelResponse carry a BaseResponse at
++// field 1 and a byte payload at field 2. Decode at most two such layers; do not
++// scan arbitrary bytes for a '{' (that would accept corrupted/error responses).
++#[derive(Clone, PartialEq, Message)]
++struct PcMsgResponse {
++    #[prost(message, optional, tag = "1")]
++    base_response: Option<pb::BaseResponse>,
++    #[prost(bytes = "vec", optional, tag = "2")]
++    msg_data: Option<Vec<u8>>,
++}
++
++fn appid(value: &str) -> bool {
++    value.len() == 18
++        && value.starts_with("wx")
++        && value[2..].bytes().all(|b| b.is_ascii_hexdigit())
++}
++
++pub(crate) fn validate<'a>(keyword: &'a str, limit: usize, host: &str) -> Result<&'a str> {
++    let keyword = keyword.trim();
++    if keyword.is_empty()
++        || keyword.chars().count() > 200
++        || keyword.chars().any(char::is_control)
++        || !(1..=50).contains(&limit)
++        || !appid(host)
++    {
++        return Err(Error::InvalidArgument(
++            "WeChat search requires keyword 1..200 characters, limit 1..50 and a valid host AppID"
++                .into(),
++        ));
++    }
++    Ok(keyword)
++}
++
++fn request(keyword: &str, sessionid: &str, searchid: &str) -> Vec<u8> {
++    let data = json!({"search_word":keyword, "client_sessionid":sessionid,
++        "searchid":searchid, "parent_searchid":"53:::"});
++    // req_data is a JSON-encoded STRING, not an object. Serde handles keywords
++    // containing quotes/backslashes without hand-assembled JSON.
++    let message = json!({"api_name":"pchomepagesearch", "req_data":data.to_string()});
++    PcMsgRequest {
++        msg_data: Some(message.to_string().into_bytes()),
++    }
++    .encode_to_vec()
++}
++
++pub(crate) fn search(wxa: &Wxa<'_>, keyword: &str, limit: usize, host: &str) -> Result<Value> {
++    let now = SystemTime::now()
++        .duration_since(UNIX_EPOCH)
++        .map_err(|_| Error::InvalidArgument("system clock predates Unix epoch".into()))?;
++    // This opaque wire token uses the established PC-search syntax, independent
++    // of the OS running this CLI. It is not a WeChat-client device identifier.
++    let sessionid = format!(
++        "windows_{}_{}.{}",
++        now.as_secs(),
++        now.as_millis(),
++        rand::thread_rng().gen_range(1000..10000)
++    );
++    let bytes = wxa
++        .transfer_raw(
++            host,
++            CGI,
++            &request(keyword, &sessionid, &now.as_millis().to_string()),
++        )
++        .map_err(|err| match err {
++            Error::SessionExpired(_) | Error::NotLoggedIn(_) => {
++                Error::SessionExpired("WeChat search authorization is no longer accepted".into())
++            }
++            Error::Upstream(_) => Error::Upstream("WeChat search transport rejected".into()),
++            _ => {
++                Error::Network("WeChat search transport failed; no automatic retry was made".into())
++            }
++        })?;
++    normalize_response(&bytes, keyword, limit)
++}
++
++fn invalid() -> Error {
++    Error::Protocol("invalid WeChat search response envelope or cards".into())
++}
++fn check_ret(ret: i64) -> Result<()> {
++    match ret {
++        0 => Ok(()),
++        -2 | -14 => Err(Error::SessionExpired(
++            "WeChat search session expired".into(),
++        )),
++        _ => Err(Error::Upstream(format!(
++            "WeChat search rejected (code {ret}); no retry was made"
++        ))),
++    }
++}
++
++fn normalize_response(bytes: &[u8], keyword: &str, limit: usize) -> Result<Value> {
++    if bytes.is_empty() || bytes.len() > MAX_RESPONSE {
++        return Err(invalid());
++    }
++    let mut current = bytes.to_vec();
++    for depth in 0..=2 {
++        if current.iter().find(|b| !b.is_ascii_whitespace()) == Some(&b'{') {
++            let json = serde_json::from_slice(&current).map_err(|_| invalid())?;
++            return normalize_json(&json, keyword, limit);
++        }
++        if depth == 2 {
++            return Err(invalid());
++        }
++        let envelope = PcMsgResponse::decode(current.as_slice()).map_err(|_| invalid())?;
++        let base = envelope.base_response.ok_or_else(invalid)?;
++        check_ret(base.ret.unwrap_or(0) as i64)?;
++        current = envelope
++            .msg_data
++            .filter(|v| !v.is_empty())
++            .ok_or_else(invalid)?;
++    }
++    Err(invalid())
++}
++
++fn normalize_json(value: &Value, keyword: &str, limit: usize) -> Result<Value> {
++    check_ret(value["errcode"].as_i64().ok_or_else(invalid)?)?;
++    let data = match &value["data"] {
++        Value::String(s) => serde_json::from_str::<Value>(s).map_err(|_| invalid())?,
++        Value::Object(_) => value["data"].clone(),
++        _ => return Err(invalid()),
++    };
++    let cards = data["app_card_list"].as_array().ok_or_else(invalid)?;
++    if cards.len() > 10000 {
++        return Err(invalid());
++    }
++    let mut seen = HashSet::new();
++    let mut rows = Vec::new();
++    for card in cards {
++        if !card.is_object() {
++            return Err(invalid());
++        }
++        let id = card["appid"].as_str().ok_or_else(invalid)?;
++        if !appid(id) || !seen.insert(id.to_lowercase()) {
++            continue;
++        }
++        let name = card["app_nick_name"].as_str().ok_or_else(invalid)?;
++        if name.chars().count() > 2000 {
++            return Err(invalid());
++        }
++        let name: String = name.chars().filter(|c| !c.is_control()).take(200).collect();
++        let username = card["app_user_name"].as_str().filter(|s| {
++            let s = s.strip_suffix("@app").unwrap_or(s);
++            s.starts_with("gh_")
++                && (4..=67).contains(&s.len())
++                && s[3..].bytes().all(|b| b.is_ascii_alphanumeric())
++        });
++        // Icons may carry signed URLs, refer_msg is opaque. Neither is returned
++        // or persisted. No raw business data, credentials or backend errors escape.
++        rows.push(json!({"appid":id, "name":name, "username":username, "kind":"unknown",
++            "match":if id.eq_ignore_ascii_case(keyword) {"appid"}
++                else if name.to_lowercase().contains(&keyword.to_lowercase()) {"name"} else {"recommended"}}));
++    }
++    let available = rows.len();
++    rows.truncate(limit);
++    Ok(
++        json!({"items":rows, "available":available, "truncated":available > limit,
++        "catalogExhaustive":false}),
++    )
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++    fn sample() -> Value {
++        json!({"errcode":0,"data":{"app_card_list":[{"appid":"wx0123456789abcdef",
++            "app_nick_name":"测试游戏", "app_user_name":"gh_demo@app",
++            "app_icon_url":"https://example.com/?token=SECRET", "refer_msg":"SECRET"}]}})
++    }
++    fn wrap(bytes: Vec<u8>, ret: i32) -> Vec<u8> {
++        PcMsgResponse {
++            base_response: Some(pb::BaseResponse {
++                ret: Some(ret),
++                err_msg: Some("SECRET".into()),
++            }),
++            msg_data: Some(bytes),
++        }
++        .encode_to_vec()
++    }
++    #[test]
++    fn request_has_field_two_and_nested_string_json() {
++        let keyword = "中文\"\\";
++        let bytes = request(keyword, "session", "search");
++        assert_eq!(bytes[0], 0x12);
++        let message = PcMsgRequest::decode(bytes.as_slice()).unwrap();
++        let value: Value = serde_json::from_slice(&message.msg_data.unwrap()).unwrap();
++        assert_eq!(value["api_name"], "pchomepagesearch");
++        let inner: Value = serde_json::from_str(value["req_data"].as_str().unwrap()).unwrap();
++        assert_eq!(inner["search_word"], keyword);
++        assert_eq!(inner["parent_searchid"], "53:::");
++        assert_eq!(inner["client_sessionid"], "session");
++    }
++    #[test]
++    fn accepts_only_bounded_documented_envelopes() {
++        let raw = sample().to_string().into_bytes();
++        for bytes in [raw.clone(), wrap(raw.clone(), 0), wrap(wrap(raw, 0), 0)] {
++            let out = normalize_response(&bytes, "测试", 20).unwrap();
++            assert_eq!(out["items"][0]["name"], "测试游戏");
++            assert_eq!(out["items"][0]["username"], "gh_demo@app");
++            assert!(!out.to_string().contains("SECRET"));
++        }
++        let mut value = sample();
++        value["data"] = Value::String(value["data"].to_string());
++        assert!(normalize_response(value.to_string().as_bytes(), "test", 20).is_ok());
++    }
++    #[test]
++    fn rejects_errors_even_with_plausible_cards() {
++        for ret in [-2, -14, 1] {
++            assert!(
++                normalize_response(&wrap(sample().to_string().into_bytes(), ret), "test", 20)
++                    .is_err()
++            );
++            let mut value = sample();
++            value["errcode"] = json!(ret);
++            assert!(normalize_json(&value, "test", 20).is_err());
++        }
++        assert!(matches!(
++            normalize_response(&wrap(vec![1], -14), "test", 20),
++            Err(Error::SessionExpired(_))
++        ));
++    }
++    #[test]
++    fn rejects_truncation_garbage_missing_or_wrong_shapes() {
++        let bytes = wrap(sample().to_string().into_bytes(), 0);
++        for length in 0..bytes.len() {
++            assert!(normalize_response(&bytes[..length], "test", 20).is_err());
++        }
++        for value in [
++            json!({}),
++            json!({"errcode":0}),
++            json!({"errcode":"0","data":{}}),
++            json!({"errcode":0,"data":{"app_card_list":[null]}}),
++        ] {
++            assert!(normalize_json(&value, "test", 20).is_err());
++        }
++        assert!(normalize_response(b"garbage{\"errcode\":0}", "test", 20).is_err());
++        assert!(normalize_response(&vec![0; MAX_RESPONSE + 1], "test", 20).is_err());
++        assert!(normalize_response(
++            &wrap(wrap(wrap(sample().to_string().into_bytes(), 0), 0), 0),
++            "test",
++            20
++        )
++        .is_err());
++    }
++    #[test]
++    fn empty_deduplicated_and_limited_results() {
++        let mut value = sample();
++        let mut card = value["data"]["app_card_list"][0].clone();
++        value["data"]["app_card_list"]
++            .as_array_mut()
++            .unwrap()
++            .push(card.clone());
++        card["appid"] = json!("wx1111111111111111");
++        value["data"]["app_card_list"]
++            .as_array_mut()
++            .unwrap()
++            .push(card);
++        let out = normalize_json(&value, "test", 1).unwrap();
++        assert_eq!(out["available"], 2);
++        assert_eq!(out["truncated"], true);
++        value["data"]["app_card_list"] = json!([]);
++        assert_eq!(
++            normalize_json(&value, "test", 20).unwrap()["items"],
++            json!([])
++        );
++    }
++    #[test]
++    fn validates_before_authorization_or_network() {
++        assert_eq!(validate(" 测试 ", 20, DEFAULT_APPID).unwrap(), "测试");
++        for keyword in ["", "\u{007f}", &"字".repeat(201)] {
++            assert!(validate(keyword, 20, DEFAULT_APPID).is_err());
++        }
++        for limit in [0, 51] {
++            assert!(validate("test", limit, DEFAULT_APPID).is_err());
++        }
++        assert!(validate("test", 20, "wx0123456789abcde/").is_err());
++    }
++}
+diff --git a/crates/wx-dump-remote/src/wxa.rs b/crates/wx-dump-remote/src/wxa.rs
+index bffb4c8..6a0cb91 100644
+--- a/crates/wx-dump-remote/src/wxa.rs
++++ b/crates/wx-dump-remote/src/wxa.rs
+@@ -13,6 +13,7 @@ use std::collections::HashMap;
+ use std::path::{Path, PathBuf};
+ use std::sync::Mutex;
+ 
++use crate::artifact::{self, ArtifactKind, PluginDependency};
+ use serde::Serialize;
+ 
+ use crate::error::{Error, Result};
+@@ -320,6 +321,16 @@ pub struct MiniInfo {
+ /// One package of a download.
+ #[derive(Debug, Clone, Default, PartialEq, Serialize)]
+ pub struct PackageFile {
++    /// Reused only after fresh identity and local integrity/structure verification.
++    pub reused: bool,
++    /// Actual owner, including foreign plugin packages.
++    pub appid: String,
++    /// Determined from validated bytes, never just from package_type.
++    pub artifact_kind: Option<ArtifactKind>,
++    pub source_map_count: usize,
++    pub plugin_dependencies: Vec<PluginDependency>,
++    /// Stable public error classification (the message can contain opaque logs).
++    pub error_code: Option<String>,
+     /// Subpackage module name, empty for the main package.
+     pub module: String,
+     /// Package class (widgets, plugins use non-zero).
+@@ -359,8 +370,11 @@ pub struct DownloadReport {
+     pub out_dir: String,
+     /// The packages, downloaded or failed.
+     pub packages: Vec<PackageFile>,
+-    /// Non-host packages (plugins) whose addresses were listed but not fetched.
++    /// Non-host packages (plugins), fetched when all_packages is enabled.
+     pub other_packages: Vec<PackageFile>,
++    pub other_package_duplicates: usize,
++    /// Whether the latest-release attribute inventory was actually available.
++    pub inventory_complete: Option<bool>,
+     /// Subpackage roots the config declared but no address covered.
+     pub missing_sub_packages: Vec<String>,
+     /// Diagnostic lines from the gap-filling passes.
+@@ -397,6 +411,8 @@ pub const CONCURRENCY_MAX: usize = 10;
+ /// Parameters of one download.
+ #[derive(Clone, Default)]
+ pub struct DownloadOptions {
++    /// Reuse locally checkpointed artifacts matching the freshly requested identity.
++    pub resume: bool,
+     /// App id (`wx…`), or empty when addressing by original id.
+     pub appid: String,
+     /// Original id (`gh_…`), or empty when addressing by app id.
+@@ -706,16 +722,20 @@ impl<'a> Wxa<'a> {
+             }
+             let owner = entry.appid.clone().unwrap_or_default();
+             if !owner.is_empty() && !appid.is_empty() && owner != appid {
+-                report.other_packages.push(PackageFile {
+-                    module: entry.module.clone().unwrap_or_default(),
+-                    package_type: entry.package_type.unwrap_or(0),
+-                    version: entry.version.unwrap_or(0),
+-                    url,
+-                    is_zstd: entry.is_zstd.unwrap_or(false),
+-                    size: entry.size.unwrap_or(0) as u64,
+-                    deferred: entry.field20.unwrap_or(false),
+-                    ..PackageFile::default()
+-                });
++                remember_external(
++                    &mut report,
++                    PackageFile {
++                        appid: owner,
++                        module: entry.module.clone().unwrap_or_default(),
++                        package_type: entry.package_type.unwrap_or(0),
++                        version: entry.version.unwrap_or(0),
++                        url,
++                        is_zstd: entry.is_zstd.unwrap_or(false),
++                        size: entry.size.unwrap_or(0) as u64,
++                        deferred: entry.field20.unwrap_or(false),
++                        ..PackageFile::default()
++                    },
++                );
+                 continue;
+             }
+             let key = (
+@@ -765,6 +785,7 @@ impl<'a> Wxa<'a> {
+         for entry in &ordered {
+             let url = entry.url.clone().unwrap_or_default();
+             let mut package = PackageFile {
++                appid: appid.clone(),
+                 module: entry.module.clone().unwrap_or_default(),
+                 package_type: entry.package_type.unwrap_or(0),
+                 version: entry.version.unwrap_or(0),
+@@ -780,6 +801,7 @@ impl<'a> Wxa<'a> {
+                 &appid,
+                 &mut package,
+                 options.cancel.as_deref(),
++                options.resume,
+             );
+             report.packages.push(package);
+         }
+@@ -795,6 +817,12 @@ impl<'a> Wxa<'a> {
+         // Last resort: subpackage roots the main package's config declares.
+         self.fill_from_config(&out_dir, options, &appid, &mut report);
+ 
++        self.fill_external(&out_dir, options, &mut report);
++        if cancelled(options) {
++            return Err(Error::Cancelled);
++        }
++        verify_expected_hashes(&mut report);
++
+         write_manifest(&out_dir, &mut report);
+         Ok(report)
+     }
+@@ -830,6 +858,7 @@ impl<'a> Wxa<'a> {
+             &appid,
+             &mut main_package,
+             options.cancel.as_deref(),
++            options.resume,
+         );
+         let saved = main_package.saved_path.clone();
+         report.packages.push(main_package);
+@@ -852,6 +881,11 @@ impl<'a> Wxa<'a> {
+             }
+         }
+ 
++        self.fill_external(&out_dir, options, &mut report);
++        if cancelled(options) {
++            return Err(Error::Cancelled);
++        }
++        verify_expected_hashes(&mut report);
+         write_manifest(&out_dir, &mut report);
+         Ok(report)
+     }
+@@ -864,6 +898,7 @@ impl<'a> Wxa<'a> {
+         appid: &str,
+         report: &mut DownloadReport,
+     ) {
++        report.inventory_complete = Some(false);
+         let info = match self.info(appid, &options.username) {
+             Ok(info) => info,
+             Err(err) => {
+@@ -876,6 +911,14 @@ impl<'a> Wxa<'a> {
+         let Some(version_info) = info.attrs.get("WxaAppVersionInfo") else {
+             return;
+         };
++        report.inventory_complete = Some(
++            version_info
++                .get("module_list")
++                .is_some_and(|v| v.is_array())
++                || version_info
++                    .get("widget_list")
++                    .is_some_and(|v| v.is_array()),
++        );
+         let version = version_info
+             .get("AppVersion")
+             .and_then(value::as_u64)
+@@ -942,6 +985,7 @@ impl<'a> Wxa<'a> {
+         for (module, ptype, expected_md5) in candidates {
+             if !matches!(ptype, 4 | 23) && !options.all_packages {
+                 report.packages.push(PackageFile {
++                    appid: appid.to_owned(),
+                     module: norm_module(&module),
+                     package_type: ptype,
+                     version,
+@@ -1039,6 +1083,7 @@ impl<'a> Wxa<'a> {
+                         appid,
+                         &mut package,
+                         options.cancel.as_deref(),
++                        options.resume,
+                     );
+                     fetched
+                         .lock()
+@@ -1151,6 +1196,7 @@ impl<'a> Wxa<'a> {
+                 appid,
+                 &mut package,
+                 options.cancel.as_deref(),
++                options.resume,
+             );
+             let ok = !package.saved_path.is_empty();
+             report.packages.push(package);
+@@ -1161,6 +1207,89 @@ impl<'a> Wxa<'a> {
+         report.missing_sub_packages.push(module.to_owned());
+     }
+ 
++    /// One batchget round; the caller picks the entry it wants.
++    fn fill_external(
++        &self,
++        out_dir: &Path,
++        options: &DownloadOptions,
++        report: &mut DownloadReport,
++    ) {
++        if !options.all_packages {
++            for package in &mut report.other_packages {
++                package.skipped = true;
++            }
++            return;
++        }
++        let dependencies: Vec<_> = report
++            .packages
++            .iter()
++            .filter(|p| p.error.is_empty())
++            .flat_map(|p| p.plugin_dependencies.clone())
++            .collect();
++        for dependency in dependencies {
++            if let Some(package) = report.other_packages.iter_mut().find(|p| {
++                p.appid == dependency.appid
++                    && p.version == dependency.version
++                    && p.package_type == 6
++                    && is_main_module(&p.module)
++            }) {
++                package.expected_md5 = dependency.md5.clone();
++                continue;
++            }
++            if cancelled(options) {
++                return;
++            }
++            let mut plugin_options = options.clone();
++            plugin_options.appid = dependency.appid.clone();
++            plugin_options.username.clear();
++            plugin_options.version = dependency.version;
++            let mut package = self
++                .batchget(&plugin_options, "", 6, dependency.version, 0)
++                .ok()
++                .and_then(|entries| {
++                    entries
++                        .into_iter()
++                        .find(|p| p.error.is_empty() && !p.url.is_empty())
++                })
++                .unwrap_or_else(|| PackageFile {
++                    error: "no address for declared plugin".to_owned(),
++                    error_code: Some("external_address_missing".to_owned()),
++                    ..PackageFile::default()
++                });
++            package.appid = dependency.appid;
++            package.version = dependency.version;
++            package.package_type = 6;
++            package.expected_md5 = dependency.md5;
++            remember_external(report, package);
++        }
++        for package in &mut report.other_packages {
++            if cancelled(options) {
++                return;
++            }
++            if !artifact::valid_appid(&package.appid) {
++                package.error = "invalid external package owner".to_owned();
++                package.error_code = Some("invalid_owner".to_owned());
++                continue;
++            }
++            let directory = out_dir.join("external").join(&package.appid);
++            if std::fs::create_dir_all(&directory).is_err() {
++                package.error = "cannot create external package directory".to_owned();
++                package.error_code = Some("write_failed".to_owned());
++                continue;
++            }
++            let owner = package.appid.clone();
++            let url = package.url.clone();
++            fetch_into(
++                &url,
++                &directory,
++                &owner,
++                package,
++                options.cancel.as_deref(),
++                options.resume,
++            );
++        }
++    }
++
+     /// One batchget round; the caller picks the entry it wants.
+     fn batchget(
+         &self,
+@@ -1204,6 +1333,7 @@ impl<'a> Wxa<'a> {
+             .map(|entry| {
+                 let ret = entry.ret.unwrap_or(-1);
+                 PackageFile {
++                    appid: appid.to_owned(),
+                     module: module.to_owned(),
+                     package_type,
+                     version: entry.field24.unwrap_or(0) as u32,
+@@ -1315,7 +1445,9 @@ impl<'a> Wxa<'a> {
+         }
+         let code = response.code.unwrap_or_default();
+         if code.is_empty() {
+-            return Err(Error::Protocol("js-login returned an empty code".to_owned()));
++            return Err(Error::Protocol(
++                "js-login returned an empty code".to_owned(),
++            ));
+         }
+         Ok(code)
+     }
+@@ -2530,6 +2662,51 @@ fn is_main_module(module: &str) -> bool {
+     normalized.is_empty() || normalized.eq_ignore_ascii_case("__APP__")
+ }
+ 
++fn remember_external(report: &mut DownloadReport, package: PackageFile) {
++    if let Some(previous) = report.other_packages.iter_mut().find(|p| {
++        p.appid == package.appid
++            && (norm_module(&p.module) == norm_module(&package.module)
++                || (is_main_module(&p.module) && is_main_module(&package.module)))
++            && p.package_type == package.package_type
++            && p.version == package.version
++    }) {
++        report.other_package_duplicates += 1;
++        if previous.is_zstd && !package.is_zstd {
++            *previous = package;
++        }
++    } else {
++        report.other_packages.push(package);
++    }
++}
++
++fn digest(bytes: &[u8]) -> String {
++    use md5::Digest as _;
++    hex_encode(&md5::Md5::digest(bytes))
++}
++
++fn verify_expected_hashes(report: &mut DownloadReport) {
++    for package in report
++        .packages
++        .iter_mut()
++        .chain(report.other_packages.iter_mut())
++    {
++        if package.expected_md5.is_empty()
++            || package.saved_path.is_empty()
++            || !package.error.is_empty()
++        {
++            continue;
++        }
++        if package.expected_md5.len() != 32
++            || !package.expected_md5.bytes().all(|b| b.is_ascii_hexdigit())
++            || !package.md5.eq_ignore_ascii_case(&package.expected_md5)
++        {
++            package.error = "package MD5 does not match the service inventory".to_owned();
++            package.error_code = Some("md5_mismatch".to_owned());
++            crate::resume::discard(Path::new(&package.saved_path));
++        }
++    }
++}
++
+ /// Downloads one URL, decompresses and validates it, and writes it under its stable name.
+ fn fetch_into(
+     url: &str,
+@@ -2537,9 +2714,29 @@ fn fetch_into(
+     appid: &str,
+     package: &mut PackageFile,
+     cancel: Option<&std::sync::atomic::AtomicBool>,
++    resume: bool,
+ ) {
++    let base_name = package_name(appid, &package.module, package.package_type);
++    if std::fs::symlink_metadata(out_dir)
++        .map_or(true, |m| !m.is_dir() || m.file_type().is_symlink())
++    {
++        package.error = "unsafe output directory".into();
++        package.error_code = Some("write_failed".into());
++        return;
++    }
++    for suffix in [".wxapkg", ".sourcemaps.pb", ".config.pb", ".stub"] {
++        if !crate::resume::safe_file(&out_dir.join(base_name.replace(".wxapkg", suffix))) {
++            package.error = "unsafe retained artifact".into();
++            package.error_code = Some("write_failed".into());
++            return;
++        }
++    }
++    if resume && crate::resume::reuse(out_dir, &base_name, appid, package) {
++        return;
++    }
+     if url.is_empty() {
+         package.error = "no download address".to_owned();
++        package.error_code = Some("address_missing".to_owned());
+         return;
+     }
+     // A dropped connection or a truncated body is worth another try before the package is
+@@ -2570,20 +2767,27 @@ fn fetch_into(
+                 } else {
+                     raw
+                 };
+-                match check_wxapkg(&bytes) {
+-                    Ok(()) => break bytes,
++                match artifact::inspect(&bytes, package.package_type, &package.expected_md5) {
++                    Ok(info) => {
++                        package.artifact_kind = Some(info.kind);
++                        package.source_map_count = info.source_map_count;
++                        package.plugin_dependencies = info.plugins;
++                        break bytes;
++                    }
+                     Err(err) if attempt < FETCH_ATTEMPTS => {
+                         let _ = err;
+                         std::thread::sleep(std::time::Duration::from_millis(300 * attempt as u64));
+                     }
+                     Err(err) => {
+                         package.error = err;
++                        package.error_code = Some("unsupported_artifact".to_owned());
+                         return;
+                     }
+                 }
+             }
+             Err(Error::Cancelled) => {
+                 package.error = "cancelled".to_owned();
++                package.error_code = Some("cancelled".to_owned());
+                 return;
+             }
+             Err(err) if attempt < FETCH_ATTEMPTS => {
+@@ -2592,26 +2796,49 @@ fn fetch_into(
+             }
+             Err(err) => {
+                 package.error = format!("download failed after {attempt} attempts: {err}");
++                package.error_code = Some("network_failed".to_owned());
+                 return;
+             }
+         }
+     };
++    let md5 = digest(&bytes);
++    if !package.expected_md5.is_empty() && !md5.eq_ignore_ascii_case(&package.expected_md5) {
++        package.error = "package MD5 does not match the service inventory".to_owned();
++        package.error_code = Some("md5_mismatch".to_owned());
++        return;
++    }
+     let name = package_name(appid, &package.module, package.package_type);
++    let name = match package.artifact_kind {
++        Some(ArtifactKind::SourceMapBundle) => name.replace(".wxapkg", ".sourcemaps.pb"),
++        Some(ArtifactKind::AppConfig) => name.replace(".wxapkg", ".config.pb"),
++        Some(ArtifactKind::ConfigStub) => name.replace(".wxapkg", ".stub"),
++        _ => name,
++    };
+     let path = out_dir.join(name);
+-    if let Err(err) = std::fs::write(&path, &bytes) {
++    use std::io::Write as _;
++    let written = (|| -> std::io::Result<()> {
++        let mut temporary = tempfile::NamedTempFile::new_in(out_dir)?;
++        temporary.write_all(&bytes)?;
++        temporary.persist(&path).map_err(|e| e.error)?;
++        Ok(())
++    })();
++    if let Err(err) = written {
+         package.error = format!("write failed: {err}");
++        package.error_code = Some("write_failed".to_owned());
+         return;
+     }
+-    use md5::Digest as _;
+-    let mut hasher = md5::Md5::new();
+-    hasher.update(&bytes);
+-    package.md5 = hex_encode(&hasher.finalize());
++    package.appid = appid.to_owned();
++    package.md5 = md5;
++    package.error.clear();
++    package.error_code = None;
+     package.size = bytes.len() as u64;
+     package.saved_path = path.display().to_string();
++    crate::resume::save(&path, package, &bytes);
+ }
+ 
+ /// How many times one package body is fetched before it is reported as failed.
+ const FETCH_ATTEMPTS: usize = 3;
++const MAX_ARTIFACT_BYTES: usize = 512 * 1024 * 1024;
+ 
+ /// Plain HTTPS fetch with the downloader's user agent.
+ ///
+@@ -2638,6 +2865,9 @@ fn http_get(url: &str, cancel: Option<&std::sync::atomic::AtomicBool>) -> Result
+             break;
+         }
+         bytes.extend_from_slice(&chunk[..read]);
++        if bytes.len() > MAX_ARTIFACT_BYTES {
++            return Err(Error::Network("response exceeds 512 MiB".to_owned()));
++        }
+     }
+     Ok(bytes)
+ }
+@@ -2656,29 +2886,19 @@ fn zstd_stream_decode(bytes: &[u8]) -> std::result::Result<Vec<u8>, String> {
+     let mut out = Vec::new();
+     zstd::stream::read::Decoder::new(bytes)
+         .map_err(|err| err.to_string())?
++        .take((MAX_ARTIFACT_BYTES + 1) as u64)
+         .read_to_end(&mut out)
+         .map_err(|err| err.to_string())?;
++    if out.len() > MAX_ARTIFACT_BYTES {
++        return Err("decompressed response exceeds 512 MiB".to_owned());
++    }
+     Ok(out)
+ }
+ 
+ /// Validates the standard wxapkg marks.
++#[cfg(test)]
+ fn check_wxapkg(bytes: &[u8]) -> std::result::Result<(), String> {
+-    if bytes.len() < 18 {
+-        return Err(format!("too small to be a wxapkg ({} bytes)", bytes.len()));
+-    }
+-    if bytes[0] != 0xBE {
+-        return Err(format!(
+-            "first mark 0x{:02x}, not a standard wxapkg",
+-            bytes[0]
+-        ));
+-    }
+-    if bytes[13] != 0xED {
+-        return Err(format!(
+-            "last mark 0x{:02x}, not a standard wxapkg",
+-            bytes[13]
+-        ));
+-    }
+-    Ok(())
++    artifact::check_wxapkg(bytes)
+ }
+ 
+ /// Stable package file name: `{appid}[_{module}][_t{type}].wxapkg`.
+@@ -2839,6 +3059,11 @@ fn public_build() -> bool {
+ 
+ #[allow(dead_code)]
+ fn cgi_dump(tag: &str, cgi_path: &str, appid: &str, body: &[u8]) {
++    // Search bodies contain keywords, opaque tracking data and an injected
++    // authorization header. Never dump them, even with diagnostics enabled.
++    if cgi_path == crate::wechat_search::CGI {
++        return;
++    }
+     if public_build() {
+         return;
+     }
+@@ -3122,6 +3347,104 @@ mod tests {
+         pkg[0] = 0x00;
+         assert!(check_wxapkg(&pkg).is_err());
+         assert!(check_wxapkg(&[0xBE]).is_err());
++        let mut v1 = vec![0u8; 22];
++        v1[0] = 0xbe;
++        v1[1..5].copy_from_slice(&1u32.to_be_bytes());
++        v1[17] = 0xed;
++        assert!(check_wxapkg(&v1).is_ok());
++        v1[17] = 0;
++        v1[13] = 0xed;
++        assert!(check_wxapkg(&v1).is_err());
++    }
++
++    #[test]
++    fn foreign_packages_deduplicate_by_owner_module_type_and_version() {
++        let mut report = DownloadReport::default();
++        let make = |owner: &str, version, is_zstd| PackageFile {
++            appid: owner.to_owned(),
++            module: "/plugin/".to_owned(),
++            package_type: 6,
++            version,
++            is_zstd,
++            ..PackageFile::default()
++        };
++        remember_external(&mut report, make("wx0123456789abcdef", 7, true));
++        remember_external(&mut report, make("wx0123456789abcdef", 7, false));
++        remember_external(&mut report, make("wx0123456789abcdef", 8, false));
++        remember_external(&mut report, make("wx1111111111111111", 7, false));
++        assert_eq!(report.other_packages.len(), 3);
++        assert_eq!(report.other_package_duplicates, 1);
++        assert!(!report.other_packages[0].is_zstd);
++    }
++
++    #[test]
++    fn known_empty_stubs_are_saved_atomically_and_md5_mismatches_are_failures() {
++        use std::io::{Read, Write};
++        let serve = |body: Vec<u8>| {
++            let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
++            let url = format!("http://{}/artifact", listener.local_addr().unwrap());
++            let worker = std::thread::spawn(move || {
++                let (mut stream, _) = listener.accept().unwrap();
++                stream.read(&mut [0u8; 4096]).unwrap();
++                write!(
++                    stream,
++                    "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
++                    body.len()
++                )
++                .unwrap();
++                stream.write_all(&body).unwrap();
++            });
++            (url, worker)
++        };
++        let dir = tempfile::tempdir().unwrap();
++        let (url, worker) = serve(vec![]);
++        let mut stub = PackageFile {
++            package_type: 28,
++            expected_md5: "d41d8cd98f00b204e9800998ecf8427e".to_owned(),
++            ..PackageFile::default()
++        };
++        fetch_into(
++            &url,
++            dir.path(),
++            "wx0123456789abcdef",
++            &mut stub,
++            None,
++            false,
++        );
++        worker.join().unwrap();
++        assert_eq!(stub.artifact_kind, Some(ArtifactKind::ConfigStub));
++        assert!(stub.error.is_empty());
++        assert!(stub.saved_path.ends_with(".stub"));
++        assert_eq!(std::fs::read(&stub.saved_path).unwrap().len(), 0);
++        let mut again = PackageFile {
++            package_type: 28,
++            expected_md5: stub.expected_md5.clone(),
++            ..PackageFile::default()
++        };
++        fetch_into("", dir.path(), "wx0123456789abcdef", &mut again, None, true);
++        assert!(again.reused);
++        assert_eq!(again.saved_path, stub.saved_path);
++        let mut data = vec![0u8; 18];
++        data[0] = 0xbe;
++        data[13] = 0xed;
++        let (url, worker) = serve(data);
++        let mut bad = PackageFile {
++            package_type: 4,
++            expected_md5: "00000000000000000000000000000000".to_owned(),
++            ..PackageFile::default()
++        };
++        fetch_into(
++            &url,
++            dir.path(),
++            "wx0123456789abcdef",
++            &mut bad,
++            None,
++            false,
++        );
++        worker.join().unwrap();
++        assert_eq!(bad.error_code.as_deref(), Some("md5_mismatch"));
++        assert!(bad.saved_path.is_empty());
++        assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 2);
+     }
+ 
+     #[test]
+diff --git a/crates/wx-dump-server/src/api.rs b/crates/wx-dump-server/src/api.rs
+index 6d20fc1..631aa51 100644
+--- a/crates/wx-dump-server/src/api.rs
++++ b/crates/wx-dump-server/src/api.rs
+@@ -1305,6 +1305,7 @@ mod remote_impl {
+             .join(wx_dump_core::paths::sanitize_segment(&folder))
+             .join("wxapkg");
+         let options = DownloadOptions {
++            resume: false,
+             progress: None,
+             appid: body.appid.clone().unwrap_or_default(),
+             username: body.username.clone().unwrap_or_default(),
+diff --git a/docs/cli.md b/docs/cli.md
+index 74b42e1..111fdbe 100644
+--- a/docs/cli.md
++++ b/docs/cli.md
+@@ -1,5 +1,15 @@
+ # 命令行参考
+ 
++## 原生微信关键词搜索（CLI 扩展）
++
++```bash
++wx-dump --json wechat-search --keyword 咸鱼要战斗 --limit 20
++# 可选显式转发应用身份
++wx-dump --json wechat-search --keyword 咸鱼要战斗 --appid wx6df5c33680634e7f
++```
++
++使用本工具独立扫码得到的 iLink 授权，macOS 无需 Windows 搜索程序或运行中的微信。关键词 1–200 字符、条数 1–50；每次一次 PC 首页搜索，不自动翻页或重试，不返回原始业务 blob、签名图标 URL 或会话密钥。默认转发应用身份为 `wxd44977328b36e647`，不是用户账号或客户端凭据。会话过期须重新扫码。此扩展不启动下面列出的服务模式。
++
+ `wx-dump` 有三种运行方式，同一个可执行文件：
+ 
+ | 形式 | 作用 |
+@@ -119,7 +129,8 @@ wx-dump completions bash > ~/.local/share/bash-completion/completions/wx-dump
+ 
+ ## 远程下载
+ 
+-只记住一个账号：新扫码直接覆盖旧账号。
++可保留多个独立扫码授权的账号，默认使用当前选中的账号。CLI 列表只输出公开字段，
++不序列化会话或完整账号对象；不要在下载期间并发切换或删除账号。
+ 
+ | 命令 | 说明 |
+ |---|---|
+@@ -129,6 +140,9 @@ wx-dump completions bash > ~/.local/share/bash-completion/completions/wx-dump
+ | `wx-dump remote-info` | 小程序基本信息 |
+ | `wx-dump download` | 下载主包与全部分包 |
+ | `wx-dump account-delete` | 删除当前账号与其全部缓存（需 `--yes`） |
++| `wx-dump accounts list` | 列出公开账号 ID、昵称、保存状态及选中标记 |
++| `wx-dump accounts select --openid <ID>` | 选择列表中的公开账号 ID |
++| `wx-dump accounts delete --openid <ID> --yes` | 显式删除指定账号 |
+ 
+ ### `login`
+ 
+@@ -176,6 +190,7 @@ wx-dump login check-qr --session <session>   # → waiting/scanned/confirmed/…
+ | `--beautify` | 关 | 配合 `--unpack` 做美化 |
+ | `--all-packages` | 关 | 连资源全量包（type 0/22 等）一起下载；体积可能翻数倍 |
+ | `--concurrency <N>` | `3` | 并行下载数（1–10） |
++| `--resume` | 关 | 校验式包级续跑，不是 HTTP Range 续传 |
+ 
+ 远程下载的落盘结构：`<out>/original_wxapkg/<appid>/wxapkg/` 存放容器与 manifest，
+ `--unpack` 时工程还原到同目录下的 `unpack_<appid>/`。
+@@ -184,7 +199,21 @@ wx-dump login check-qr --session <session>   # → waiting/scanned/confirmed/…
+ type 0/22 是资源全量包，实测会包含同一程序的 `app-service.js`、页面，以及按需加载的
+ `chunk_*.appservice.js` / `chunk_*.webview.js`（某样本：代码包 56.0 MiB，全量 154.5 MiB，
+ 2.76 倍）。不下载它们不影响打开与还原；只有需要分析动态 chunk / 静态资源时才加
+-`--all-packages`。type 8/15/28 是 0 字节的配置桩。
++`--all-packages`。不能仅凭 type 8/15/28 把条目视为 0 字节配置桩：当前实测 type 8 是
++protobuf Source Map 容器，type 28 是 protobuf 应用配置（包含已声明插件）。组件校验
++实际结构及清单提供的 MD5 后，分别保存为 `.sourcemaps.pb` / `.config.pb`；空配置桩
++只有在响应确实为空且清单提供空内容 MD5 时才接受为 `.stub`。未知格式仍明确失败。
++
++全量模式会按所属 AppID / 模块 / 类型 / 版本去重外部插件，优先普通传输变体，补取
++配置已声明但预获取清单遗漏的插件地址，并保存到 `external/<插件AppID>/`。
++JSON 额外提供 `artifact_kind`、`error_code`、所属 `appid`、`source_map_count`、
++`plugin_dependencies`、`other_package_duplicates` 及 `inventory_complete`。
++
++`--resume` 重新获取平台清单，只有本工具生成的 `*.resume.json` 包身份/版本与
++保留文件结构、MD5、SHA256、当前可用的服务端 MD5 全部匹配才复用。版本未知且
++当前无服务端 MD5 不复用；损坏文件重新下载。检查点不含 CDN URL 或账号数据，
++JSON 的每包 `reused` 区分复用与新下载。请勿在下载时并发修改输出目录或切换账号。
++此选项只扩展 CLI 下载；HTTP/MCP 默认不启用恢复。
+ 
+ ## 环境变量
+ 
+@@ -234,3 +263,20 @@ wx-dump verify /tmp/out --node        # 追加真实的 JavaScript 语法检查
+ 
+ **它不能替代什么**：插件的运行时依赖无法离线复现，那类失败只能在开发者工具里看到。`verify` 覆盖
+ 的是所有可以离线判定的问题。
++
++## Optional pure-CLI workbench extensions
++
++`wx-dump --json accounts list` returns public IDs, names and stored states only.
++`accounts select --openid ID` selects an existing account;
++`accounts delete --openid ID --yes` deletes only that explicitly selected record.
++No account session or credentials are serialized.
++
++`wx-dump --json catalog-search --keyword NAME --limit 20` performs one authorized
++application-store search. It uses a fixed HTTPS endpoint, refuses redirects and
++limits responses to 16 MiB. Results are catalogue entries, not an exhaustive list.
++Avoid frequent or bulk online searches.
++
++With `WXAPKG_CLI_PROGRESS=1`, JSON downloads emit only versioned numeric progress
++as `WXAPKG_PROGRESS {"schemaVersion":1,"phase":"packages","completed":1,"total":3}`
++on stderr. Counts cover the current backend stage, not a fabricated overall ETA.
++These extensions do not start an HTTP server, MCP server or background service.
