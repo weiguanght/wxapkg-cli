@@ -43,6 +43,7 @@ export const searchCommand = backend(
 export const appCommand = backend(local(command('app', 'Show an application profile and indexed local packages')))
   .argument('<id>', 'AppID or gh_ original ID')
   .option('--remote', 'Explicitly fetch public metadata using the authorized native CLI')
+  .option('--listing', 'Explicitly verify YingYongBao listing using its authenticated detail endpoint')
 
 export const indexCommand = limited(command('index', 'Rebuild, browse or inspect the local application index'))
   .addArgument(

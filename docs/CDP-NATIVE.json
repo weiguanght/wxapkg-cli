@@ -1,0 +1,246 @@
+{
+  "schemaVersion": 1,
+  "date": "2026-12-05",
+  "sample": {
+    "name": "咸鱼要战斗",
+    "appid": "wx6df5c33680634e7f",
+    "actualDownloadedGame": true,
+    "isolatedCopy": true
+  },
+  "environment": {
+    "platform": "macOS x64",
+    "node": "24.4.0",
+    "officialDevtools": "Stable 2.02.2608060",
+    "foundationLibrary": "3.6.6",
+    "chromium": "136.0.7103.177",
+    "cdpProtocol": "1.3"
+  },
+  "transport": "native-cdp",
+  "usesMockService": false,
+  "originalGameReadOnly": true,
+  "originalCredentialsReadOnly": true,
+  "appIdChanged": false,
+  "installationPatched": false,
+  "cloudAndBusinessReplay": false,
+  "loginStateCopiedFromIDE": false,
+  "oldAutomationWire": [
+    {
+      "method": "Tool.getInfo",
+      "target": "none",
+      "received": true,
+      "resultType": "object",
+      "category": "success",
+      "eventMethods": []
+    },
+    {
+      "method": "App.CDPListProtocol",
+      "target": "none",
+      "received": true,
+      "resultType": "undefined",
+      "category": "timeout",
+      "eventMethods": []
+    },
+    {
+      "method": "App.CDPEnable",
+      "target": "default",
+      "received": true,
+      "resultType": "undefined",
+      "category": "timeout",
+      "eventMethods": []
+    },
+    {
+      "method": "App.CDPEnable",
+      "target": "miniProgram",
+      "received": true,
+      "resultType": "undefined",
+      "category": "timeout",
+      "eventMethods": []
+    },
+    {
+      "method": "App.CDPEnable",
+      "target": "detailPage",
+      "received": true,
+      "resultType": "undefined",
+      "category": "timeout",
+      "eventMethods": []
+    },
+    {
+      "method": "App.enableLog",
+      "target": "none",
+      "received": true,
+      "resultType": "undefined",
+      "category": "timeout",
+      "eventMethods": []
+    }
+  ],
+  "priorAttempts": [
+    {
+      "kind": "direct-game-Page.reload",
+      "counts": {
+        "passed": 8,
+        "failed": 4
+      },
+      "reason": "Game debug target disconnected; no automatic reload/reconnect added"
+    },
+    {
+      "kind": "cleanup-assertion-against-stale-bundle",
+      "counts": {
+        "passed": 11,
+        "failed": 1
+      },
+      "reason": "Script cleanup assertion missing on older CLI bundle; rebuilt and reran real-game test"
+    }
+  ],
+  "finalCounts": {
+    "passed": 12
+  },
+  "rows": [
+    {
+      "id": "native-game-identity-evaluation",
+      "state": "passed",
+      "metrics": {
+        "actualGameAppidMatched": true,
+        "value": 42
+      }
+    },
+    {
+      "id": "native-game-domains",
+      "state": "passed",
+      "metrics": {
+        "domains": 35,
+        "requiredDomainsPresent": true
+      }
+    },
+    {
+      "id": "native-game-contexts",
+      "state": "passed",
+      "metrics": {
+        "contexts": 4,
+        "cleanupConfirmed": true
+      }
+    },
+    {
+      "id": "native-game-scripts",
+      "state": "passed",
+      "metrics": {
+        "scripts": 156,
+        "dropped": 0,
+        "cleanupConfirmed": true
+      }
+    },
+    {
+      "id": "native-game-source",
+      "state": "passed",
+      "metrics": {
+        "actualLoadedGameScript": true,
+        "bytes": 1454422,
+        "sha256": "7ec2bf5647949e89a1b6a476b9344606d83f3d36a1326bed117f5f40274e6421",
+        "privatePermissions": true
+      }
+    },
+    {
+      "id": "native-game-source-refuses-overwrite",
+      "state": "passed",
+      "metrics": {
+        "expectedRejection": true
+      }
+    },
+    {
+      "id": "native-game-conditional-breakpoint",
+      "state": "passed",
+      "metrics": {
+        "resolvedLocations": 1,
+        "conditionFalse": true,
+        "noPauseOrStepClaimed": true,
+        "cleanupConfirmed": true
+      }
+    },
+    {
+      "id": "native-game-static-image-for-observation",
+      "state": "passed",
+      "metrics": {
+        "actualGameStaticImageLoaded": true,
+        "noBusinessReplay": true,
+        "noReload": true
+      }
+    },
+    {
+      "id": "native-game-network",
+      "state": "passed",
+      "metrics": {
+        "requests": 3,
+        "finished": 3,
+        "failures": 0,
+        "headersCollected": false,
+        "cleanupConfirmed": true,
+        "scope": "actual-webview-browser-traffic-not-all-backend-wx-requests"
+      }
+    },
+    {
+      "id": "native-game-console-errors",
+      "state": "passed",
+      "metrics": {
+        "events": 91,
+        "errorEvents": 2,
+        "eventMethods": ["Runtime.consoleAPICalled"],
+        "logDomainSupported": true,
+        "cleanupConfirmed": true,
+        "objectPropertiesCollected": false
+      }
+    },
+    {
+      "id": "native-game-static-image-for-interception",
+      "state": "passed",
+      "metrics": {
+        "actualGameStaticImageLoaded": true,
+        "noBusinessReplay": true,
+        "noReload": true
+      }
+    },
+    {
+      "id": "native-game-fetch-pass-through",
+      "state": "passed",
+      "metrics": {
+        "interceptedRequests": 1,
+        "allContinued": true,
+        "onlyActualStaticGameImageMatched": true,
+        "cleanupConfirmed": true
+      }
+    }
+  ],
+  "boundaries": {
+    "networkScope": "game-webview-browser-traffic-not-all-backend-wx-request",
+    "nativeGameFetchReplayTested": false,
+    "electronPreloadFetchUsed": false,
+    "breakpointHitOrSteppingTested": false,
+    "fullHistoryRecovered": false,
+    "realConsoleEventMethods": ["Runtime.consoleAPICalled"],
+    "exceptionAndLogEventsCoveredByFixtures": true,
+    "wechatClientCDPImplemented": false,
+    "standaloneWMPFHostImplemented": false
+  },
+  "verification": {
+    "originalGameAndCredentialsContentSizesAndPermissionsMatched": true,
+    "typecheckPassed": true,
+    "formatPassed": true,
+    "productionAuditVulnerabilities": 0,
+    "unitTests": {
+      "passed": 78,
+      "failed": 0
+    },
+    "cleanup": {
+      "gameWindowsClosed": true,
+      "nativePortReleased": true,
+      "isolatedProcessExited": true,
+      "previousAutomationPortReleased": true,
+      "isolationVerifiedBeforeTermination": true,
+      "method": "Browser.close followed by SIGTERM to the owned isolated IDE; macOS kept entrance alive",
+      "temporaryFilesRemoved": true
+    },
+    "packageDryRun": {
+      "passed": true,
+      "privateArtifactsIncluded": false,
+      "fileCount": 15
+    }
+  }
+}

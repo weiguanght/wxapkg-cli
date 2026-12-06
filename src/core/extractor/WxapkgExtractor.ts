@@ -116,7 +116,7 @@ export class WxapkgExtractor extends BaseExtractor {
     return this.saveDirectory.join(this.sourcePath)
   }
 
-  extract(save = false, rawOnly = false) {
+  extract(save = false, rawOnly = false, progress?: (completed: number, total: number) => void) {
     super.extract()
     const { data, entries, type } = readWxapkg(this.pathCtrl.readSync(), this.pathCtrl.abspath, this.wxAppId)
     this.wxapkgType = type
@@ -146,7 +146,11 @@ export class WxapkgExtractor extends BaseExtractor {
       return
     }
 
-    for (const { path, start, end } of entries) this.saver.add(path, data.subarray(start, end))
+    progress?.(0, entries.length)
+    for (const [i, { path, start, end }] of entries.entries()) {
+      this.saver.add(path, data.subarray(start, end))
+      progress?.(i + 1, entries.length)
+    }
     this.isExtracted = true
     if (save) this.save()
   }

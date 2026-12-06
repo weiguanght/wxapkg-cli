@@ -21,6 +21,7 @@ wxapkg app wx1234567890abcdef --json
 wxapkg search 咸鱼 --source yyb --limit 20 --json
 wxapkg search 咸鱼 --source wechat --limit 20 --json
 wxapkg app wx1234567890abcdef --remote --json
+wxapkg app wx1234567890abcdef --listing --json
 wxapkg app gh_originalid@app --remote --json
 wxapkg download gh_originalid@app -o ./NEW_DOWNLOAD --resources --json
 ```
@@ -28,6 +29,8 @@ wxapkg download gh_originalid@app -o ./NEW_DOWNLOAD --resources --json
 本地索引保存包路径、大小、修改时间、按数字目录推断的版本和资源缓存摘要。还原项目目录名可作本地名称，但不是认证的应用名称；发现文件不代表包完整或运行成功。没有索引时提示先重建，不偷偷扫描整个磁盘。
 
 应用宝搜索、原生微信搜索和多账号管理需要重新应用本工具的 [wx-dump 补丁](../patches/README.md) 并构建。搜索只返回白名单公开字段，卡片可能包含推荐项，不代表穷尽应用目录。`app --remote` 返回公开属性，**不验证应用宝上架状态或实际运行**。
+
+`app --listing` 显式联网调用新增 `catalog-detail`，不拿搜索结果推测上架。只输出 `listing.state/listed/catalogPresent/status/gameType/checkedAt` 等白名单公开字段。`listed` 表示该应用宝渠道详情中身份匹配、status 为 1 且 game_type 为 2/3；合法空目录/无匹配或其他合法状态返回 `not-listed`。响应缺字段、组件不支持、超时或授权失败均非零退出，**不是未上架结论**。`gh_` 身份需同时 `--remote` 解析；它不是微信全局上架、离线完整性或实际运行证明。需增量补丁；`doctor` 的 `application-store-listing` 只检查组件能力，不联网验证授权。
 
 同一账号、来源、关键词、条数、宿主、组件实现和账号目录的搜索结果缓存 10 分钟；不同账号及原生/外部实现不共用缓存。`--refresh` 显式跳过缓存。在线来源使用真实登录态，请按需单次调用，避免连续或批量检索触发风控。
 
@@ -72,11 +75,14 @@ wxapkg doctor --json > diagnostics.json
 ```bash
 wxapkg download wx1234567890abcdef -o ./NEW --progress --json
 wxapkg resources ./PROJECT --progress --json
+wxapkg unpack /path/to/game.wxapkg -o ./NEW_PROJECT --progress --json
 wxapkg jobs list --json
 wxapkg jobs status --id <job-id> --json
 ```
 
 `--progress` 向 stderr 输出逐行 JSON，stdout 仍只有最终 JSON；非 JSON 的交互终端默认显示同样的进度。仅接受组件专用的版本化数字计数事件，原始日志和 URL 一律丢弃。平台计数针对当前阶段；资源清单可随配置解析扩展，不伪造全流程百分比或 ETA。旧组件不会产生新的细粒度事件。
+
+`unpack --progress` 的阶段为 `extract/parse/write/cache`：extract 按每个包内条目完成计数，带 `packageIndex/packageTotal`；parse 按解析任务而非文件计数；write/cache 仅在每次实际磁盘写入/缓存复制成功后增加。每阶段从 0 开始，不是统一百分比。事件只包含数字与阶段，不含文件名、源码或 URL。`download --unpack --progress` 同样转发这些解包计数，stdout 仍为一份最终 JSON。输出目录冲突/写入失败不会伪造写入完成。
 
 任务一直在前台执行，`Ctrl+C` 终止子组件，不引入后台服务。摘要只保存 ID、起止时间、终态、输出路径和数量，不存 signed URL 或凭据；`--no-history` 禁止落盘。`jobs` 只查询摘要，不提供后台启动或跨进程 PID 取消。异常退出的运行态记录在发现原进程消失时显示 `interrupted`。
 
@@ -138,3 +144,9 @@ wxapkg diagnostics -o ./diagnostics-with-report.zip --report ./download-report.j
 批量最多 20 个明确目标，去重后串行执行，默认间隔 2 秒；不从搜索结果自动遍历、不后台运行。每个目标单独输出目录，stdout 只有一份汇总；任一失败或中断返回非零。`--fail-fast` 首次失败停止，`--resume` 要求对应目标已具有匹配检查点。复用能力需最新原生补丁；旧组件会拒绝 `--resume`，不会假装复用。
 
 诊断 ZIP 只含公开环境字段、组件能力与文件 SHA256、任务摘要、可选支持报告的白名单计数及 manifest，不收集任意原始日志、源码、请求头/正文、聊天数据库、账号标识或凭据文件；路径脱敏。`--account` 仅保存账号状态，不联网验证授权。归档独占创建、权限 `0600`，拒绝覆盖，最大 64 MiB；manifest 对 payload 列大小与 SHA256，不包含自身哈希。
+
+## 通用 CDN 资源
+
+`resources --cdn-only --cdn-manifest <file>` 支持图片、音视频、字体、配置、模型、压缩包、脚本/样式、着色器、WASM、文本和二进制；不限定音频，也不需要 Cocos settings。默认静态分析 JS/JSON/CSS 的已知文件 URL；额外 origin 明确授权，HTTPS 重定向禁止降级。`download --resources` 转发 `--cdn-manifest`；单独使用 CDN 下载参数而未加 `--resources` 报错，清单在调用组件前校验。
+
+旧音频参数兼容。`--no-media` 仅跳过独立音频，`--no-cdn` 禁用所有独立 CDN 文件。报告区分格式检查、计算摘要与预期 SHA256/大小匹配，不把未知动态库存或未递归的依赖说成全量；独立 scope 的 `projectComplete` 始终 false。格式与实测见 [CDN-RESOURCES.md](CDN-RESOURCES.md)。

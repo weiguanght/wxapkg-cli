@@ -3,7 +3,7 @@ import path from 'node:path'
 import { createHash } from 'node:crypto'
 import { spawn } from 'node:child_process'
 import { WxDumpClient } from '@core/downloader/WxDumpClient'
-import { downloadCocosResources } from '@core/downloader/CocosDownloader'
+import { downloadCocosResources, validateCdnOptions } from '@core/downloader/CocosDownloader'
 import { resolveOutputDirectory } from '@utils/outputPaths'
 import { buildDownloadReport, finalizeDownloadReport } from '@core/downloader/DownloadReport'
 import { restoreSupplementalArtifacts } from '@core/downloader/PlatformArtifact'
@@ -12,6 +12,7 @@ import { WxapkgType } from '@/enum'
 import { startJob, finishJob } from '@core/downloader/JobStore'
 import { APP_ID, USERNAME, safeText, targetId } from '@utils/publicData'
 import { beginDownload, downloadRequest, validateDownloadOutput } from '@core/downloader/DownloadSession'
+import { ProgressCallback, validProgress } from '@utils/progress'
 
 const mainTypes: Array<string | null> = [
   WxapkgType.APP_V1,
@@ -94,6 +95,7 @@ function unpackChild(
   format: boolean,
   keep: boolean,
   entryPoint = process.argv[1],
+  onProgress?: ProgressCallback,
 ): Promise<string> {
   return new Promise((resolve, reject) => {
     const args = [
@@ -111,10 +113,11 @@ function unpackChild(
     if (!parse) args.push('--no-parse')
     if (format) args.push('--format')
     if (keep) args.push('--no-clear-save')
+    if (onProgress) args.push('--progress')
     args.push(...packages)
     const child = spawn(process.execPath, args, { shell: false, stdio: ['ignore', 'pipe', 'pipe'] })
     let stdout = '',
-      stderr = ''
+      pending = ''
     let stopped = false
     let forceTimer: ReturnType<typeof setTimeout> | undefined
     const stop = () => {
@@ -135,7 +138,17 @@ function unpackChild(
       stdout += chunk
     })
     child.stderr.on('data', (chunk) => {
-      if (stderr.length < 8192) stderr += chunk
+      pending += chunk
+      const lines = pending.split('\n')
+      pending = lines.pop()!.slice(-8192)
+      for (const line of lines) {
+        if (line.length > 4096 || !line.startsWith('{')) continue
+        try {
+          const e = JSON.parse(line)
+          if (e.schemaVersion === 1 && e.event === 'progress' && e.command === 'unpack' && validProgress(e))
+            onProgress?.({ phase: e.phase, completed: e.completed, total: e.total })
+        } catch {}
+      }
     })
     child.on('error', (error) => {
       cleanup()
@@ -144,7 +157,7 @@ function unpackChild(
     child.on('close', (code) => {
       cleanup()
       if (code !== 0 || stopped) {
-        reject(new Error(stderr.trim() || 'Unpack process failed'))
+        reject(new Error('Unpack process failed; raw child logs omitted'))
         return
       }
       try {
@@ -162,7 +175,7 @@ export async function restoreDownloadedPackages(
   inputs: string[],
   output: string,
   appid: string,
-  options: { parse?: boolean; format?: boolean; entryPoint?: string } = {},
+  options: { parse?: boolean; format?: boolean; entryPoint?: string; onProgress?: ProgressCallback } = {},
 ) {
   const inspected = [...new Set(inputs)].map((file) => {
     const archive = readWxapkg(fs.readFileSync(file), file, appid)
@@ -197,6 +210,7 @@ export async function restoreDownloadedPackages(
       false,
       false,
       options.entryPoint,
+      options.onProgress,
     )
   else {
     restoredDir = await unpackChild(
@@ -207,6 +221,7 @@ export async function restoreDownloadedPackages(
       Boolean(options.format),
       false,
       options.entryPoint,
+      options.onProgress,
     )
     if (assets.length)
       await unpackChild(
@@ -217,6 +232,7 @@ export async function restoreDownloadedPackages(
         false,
         true,
         options.entryPoint,
+        options.onProgress,
       )
   }
   return { restoredDir, selectedMainPackage: selected?.file || null, alternateMainPackages: alternateMains }
@@ -254,6 +270,18 @@ export async function runRemote(command: string, args: string[], options: any): 
 }
 
 async function runRemoteImpl(command: string, args: string[], options: any): Promise<any> {
+  if (command === 'download' || command === 'download-batch') {
+    if (
+      !options.resources &&
+      (options.cdnManifest ||
+        options.mediaManifest ||
+        options.cdn === false ||
+        options.media === false ||
+        options.allowOrigin?.length)
+    )
+      throw new Error('CDN/audio flags require --resources for download commands')
+    validateCdnOptions(options)
+  }
   if (command === 'download-batch') {
     const ids = [...new Set((Array.isArray(args[0]) ? args[0] : args).map(targetId))] as string[]
     if (!ids.length || ids.length > 20) throw new Error('Batch download requires 1..20 explicit application IDs')
@@ -469,6 +497,11 @@ async function runRemoteImpl(command: string, args: string[], options: any): Pro
             timeout: 60,
             maxFileMib: 128,
             onProgress: options.onProgress,
+            cdn: options.cdn,
+            cdnManifest: options.cdnManifest,
+            media: options.media,
+            mediaManifest: options.mediaManifest,
+            allowOrigin: options.allowOrigin,
           })
         }
       } catch (error) {

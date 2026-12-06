@@ -1,0 +1,99 @@
+{
+  "schemaVersion": 1,
+  "checkedAt": "2026-12-05T16:59:11.540Z",
+  "platform": "darwin",
+  "arch": "x64",
+  "pureCli": true,
+  "languages": [
+    "TypeScript",
+    "Rust"
+  ],
+  "fixtureTests": {
+    "passed": 89,
+    "failed": 0,
+    "addedThisRound": 11
+  },
+  "rustTests": {
+    "catalogPassed": 2,
+    "listingPassed": 1
+  },
+  "build": {
+    "typescript": true,
+    "rustReleaseCli": true
+  },
+  "format": {
+    "typescriptAll": true,
+    "rustListingFiles": true,
+    "rustWorkspaceAll": false
+  },
+  "patchSequenceValidated": true,
+  "bundleSha256": "b61d59e2ab9ff6f0723c98fe9eb3f40b5a2eca2fa94da5e1415355aedd1ec13b",
+  "patchSha256": "c64e76079f049ec6520dff6e3ece7e2e93fa1cf8c70888fb20b17bb39abd2fe0",
+  "realProgress": [
+    {
+      "id": "real-archive-raw-progress",
+      "state": "passed",
+      "metrics": {
+        "archiveEntries": 1674,
+        "writtenFiles": 1674,
+        "numericOnly": true,
+        "stdoutSingleJson": true,
+        "allExtractedBytesMatched": true
+      }
+    },
+    {
+      "id": "raw-existing-output-refused",
+      "state": "passed",
+      "metrics": {
+        "noWriteProgress": true
+      }
+    },
+    {
+      "id": "real-archive-parsed-progress",
+      "state": "passed",
+      "metrics": {
+        "archiveEntries": 1674,
+        "writtenFiles": 1810,
+        "numericOnly": true,
+        "stdoutSingleJson": true,
+        "parseUnitsAreTasks": true
+      }
+    },
+    {
+      "id": "parsed-existing-output-refused",
+      "state": "passed",
+      "metrics": {
+        "noWriteProgress": true
+      }
+    }
+  ],
+  "realListing": {
+    "appid": "wx6df5c33680634e7f",
+    "state": "listed",
+    "listed": true,
+    "catalogPresent": true,
+    "status": 1,
+    "gameType": 2,
+    "runtimeChecked": false,
+    "componentCapabilityValidated": true
+  },
+  "native": {
+    "startupAttempts": 3,
+    "readyVerified": false,
+    "timeoutCleanupConfirmed": 3,
+    "credentialsProfilesRemoved": 3,
+    "mutationsOnWrongTarget": false,
+    "accessibilityAvailable": true,
+    "visibleUiImportAttempted": true,
+    "developerPermissionError": true,
+    "applicationCreatedOrUploaded": false,
+    "realManagedScriptsTested": false,
+    "realTargetRebuildTested": false,
+    "realRoutesTested": false,
+    "originalAppidChanged": false,
+    "testCopyOriginalAppidRestored": true
+  },
+  "originalInputsVerifiedUnchanged": true,
+  "cloudAndBusinessReplay": false,
+  "temporaryGameAccountAndLogsRemoved": true
+}

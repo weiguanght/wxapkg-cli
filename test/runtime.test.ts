@@ -11,6 +11,9 @@ import { CdpClient, CdpTargetError, evaluate, localEndpoint } from '../src/core/
 import { installObserver, collectObserver, removeObserver } from '../src/core/runtime/Hooks'
 import { zipStore } from '../src/core/diagnostics/Diagnostics'
 import { makePackage, withWorkspace } from './fixtures'
+import { waitForFreePort } from '../src/core/runtime/DevTools'
+import { captureConsole, consoleSummary } from '../src/core/runtime/Console'
+import { redact } from '../src/utils/redact'
 
 const entry = resolve('bin/index.js'),
   appid = 'wx0123456789abcdef'
@@ -45,8 +48,9 @@ async function json(root: string, ...args: string[]) {
   return JSON.parse(r.stdout)
 }
 
-async function fixture(failApp = false) {
-  const calls: any[] = []
+async function fixture(failApp = false, closeOnRequest = false) {
+  const calls: any[] = [],
+    failMethods = new Set<string>()
   const wx: any = {
     request(options: any) {
       setTimeout(() => options.success?.({ data: { ok: true, token: 'NEVER-PRINT-SECRET' } }), 5)
@@ -104,7 +108,13 @@ async function fixture(failApp = false) {
         )
       }
       const run = async (method: string, params: any): Promise<any> => {
+        if (failMethods.has(method)) throw new Error('Injected fixture command failure')
         if (method === 'App.CDPCommand') return run(params.domain + '.' + params.method, params.params)
+        if (method === 'Tool.invokeGameMethod' && params.method === 'evaluate')
+          return {
+            status: 0,
+            value: await new vm.Script(`(${params.data.functionDeclaration})()`).runInContext(context),
+          }
         if (method === 'App.callFunction' && failApp) throw new Error('simulator unavailable')
         if (method === 'App.callFunction')
           return {
@@ -127,6 +137,46 @@ async function fixture(failApp = false) {
           return { result: { value } }
         }
         if (method === 'Tool.getInfo') return { SDKVersion: '3.6.6', ticket: 'NEVER-PRINT-SECRET' }
+        if (method === 'Runtime.enable') {
+          event('Runtime.executionContextCreated', {
+            context: {
+              id: 1,
+              name: 'game',
+              origin: 'https://example.com/?token=private',
+              auxData: { isDefault: true },
+            },
+          })
+          setTimeout(() => {
+            event('Runtime.consoleAPICalled', {
+              type: 'error',
+              executionContextId: 1,
+              args: [
+                { type: 'string', value: 'resource 404' },
+                { type: 'object', preview: { properties: [{ name: 'secret_key', value: 'NEVER-PRINT-SECRET' }] } },
+              ],
+            })
+            event('Runtime.exceptionThrown', {
+              exceptionDetails: {
+                executionContextId: 1,
+                text: 'Uncaught',
+                exception: {
+                  type: 'object',
+                  subtype: 'error',
+                  description: 'TypeError: spriteFrame is null; secret_key="NEVER-PRINT-SECRET"',
+                },
+              },
+            })
+          }, 10)
+        }
+        if (method === 'Log.enable')
+          event('Log.entryAdded', {
+            entry: { level: 'error', text: 'resource 404', url: 'https://example.com/?token=private' },
+          })
+        if (method === 'Tool.close' && closeOnRequest)
+          setTimeout(() => {
+            for (const client of wss.clients) client.terminate()
+            server.close()
+          }, 50)
         if (method === 'App.getCurrentPage') return { path: 'pages/index/index', pageId: 'page' }
         if (method === 'App.getPageStack') return { pageStack: [{ path: 'pages/index/index' }] }
         if (method === 'Network.enable')
@@ -168,7 +218,8 @@ async function fixture(failApp = false) {
             10,
           )
         if (method === 'Debugger.getScriptSource') return { scriptSource: 'globalThis.fixture = 1;' }
-        if (method === 'Debugger.setBreakpointByUrl') return { breakpointId: 'temporary-point' }
+        if (method === 'Debugger.setBreakpointByUrl')
+          return { breakpointId: 'temporary-point', locations: [{ scriptId: 'script', lineNumber: 0 }] }
         return {}
       }
       try {
@@ -182,6 +233,7 @@ async function fixture(failApp = false) {
   const endpoint = `http://127.0.0.1:${(server.address() as any).port}`
   return {
     calls,
+    failMethods,
     wx,
     original,
     context,
@@ -214,6 +266,9 @@ test('CDP transport rejects remote/auth endpoints and correlates independent cal
     })
     client = await CdpClient.connect(endpoint)
     assert.deepEqual(await Promise.all([evaluate(client, '21*2'), evaluate(client, '1+2')]), [42, 3])
+    const console = await captureConsole(client, { seconds: 0.05, limit: 10 })
+    assert.equal(console.logDomainSupported, false)
+    assert.equal(console.cleanupConfirmed, true)
     await assert.rejects(client.call('Page.getFrameTree'), /unsafe/)
   } finally {
     client?.close()
@@ -253,13 +308,31 @@ test('CLI supports CDP target discovery/evaluation/source and the distinct DevTo
       const info = await json(root, 'runtime', 'status', '--endpoint', f.socket, '--protocol', 'devtools')
       assert.equal(info.info.SDKVersion, '3.6.6')
       assert.doesNotMatch(JSON.stringify(info), /NEVER-PRINT-SECRET|ticket/)
+      const game = await json(
+        root,
+        'cdp',
+        'eval',
+        '--endpoint',
+        f.socket,
+        '--protocol',
+        'devtools-game',
+        '--expression',
+        'Promise.resolve(42)',
+        '--yes',
+      )
+      assert.equal(game.value, 42)
+      assert.ok(f.calls.some((c) => c.method === 'Tool.invokeGameMethod' && c.params.method === 'evaluate'))
       assert.ok(
         f.calls
           .filter((call) => call.method === 'App.callFunction')
           .every((call) => call.params.functionDeclaration.startsWith('function(){return (')),
       )
       const out = join(root, 'source.js')
-      await json(root, 'cdp', 'source', '--endpoint', f.endpoint, '--script-id', 'script', '--output', out)
+      assert.equal(
+        (await json(root, 'cdp', 'source', '--endpoint', f.endpoint, '--script-id', 'script', '--output', out))
+          .cleanupConfirmed,
+        true,
+      )
       assert.equal(readFileSync(out, 'utf8'), 'globalThis.fixture = 1;')
       const rejected = await cli(root, 'cdp', 'eval', '--endpoint', f.endpoint, '--expression', '1')
       assert.equal(rejected.status, 1)
@@ -297,6 +370,117 @@ test('API observers preserve callbacks/promises, redact arguments/results, and r
     await f.close()
   }
 })
+
+test('native console includes exceptions/resource errors, omits object previews and restores enabled domains', () =>
+  withWorkspace(async (root) => {
+    const f = await fixture()
+    try {
+      const report = await json(root, 'cdp', 'console', '--endpoint', f.endpoint, '--seconds', '1')
+      assert.equal(report.cleanupConfirmed, true)
+      assert.equal(report.logDomainSupported, true)
+      assert.deepEqual(
+        new Set(report.events.map((e: any) => e.method)),
+        new Set(['Runtime.consoleAPICalled', 'Runtime.exceptionThrown', 'Log.entryAdded']),
+      )
+      assert.doesNotMatch(JSON.stringify(report), /NEVER-PRINT-SECRET|token=private/)
+      assert(f.calls.some((c) => c.method === 'Runtime.disable'))
+      assert(f.calls.some((c) => c.method === 'Log.disable'))
+      const contexts = await json(root, 'cdp', 'contexts', '--endpoint', f.endpoint)
+      assert.equal(contexts.contexts[0].id, 1)
+      assert.equal(contexts.cleanupConfirmed, true)
+      const loaded = await json(root, 'cdp', 'scripts', '--endpoint', f.endpoint, '--seconds', '1')
+      assert.equal(loaded.cleanupConfirmed, true)
+      assert(loaded.events.some((e: any) => e.method === 'Debugger.scriptParsed'))
+      const point = await json(
+        root,
+        'cdp',
+        'breakpoint',
+        '--endpoint',
+        f.endpoint,
+        '--url',
+        'https://example.com/code.js',
+        '--condition',
+        'false',
+        '--seconds',
+        '1',
+        '--yes',
+      )
+      assert.equal(point.cleanupConfirmed, true)
+      assert.equal(point.resolvedLocationCount, 1)
+      assert(f.calls.some((c) => c.method === 'Debugger.setBreakpointByUrl' && c.params.condition === 'false'))
+      assert(f.calls.some((c) => c.method === 'Debugger.removeBreakpoint'))
+      assert(f.calls.some((c) => c.method === 'Debugger.disable'))
+    } finally {
+      await f.close()
+    }
+  }))
+
+test('console string labels and serialized credential fields are redacted without reading RemoteObjects', () => {
+  const row = consoleSummary({
+    method: 'Runtime.consoleAPICalled',
+    params: {
+      args: [
+        { type: 'string', value: 'secret_key' },
+        { type: 'string', value: 'NEVER-PRINT-SECRET' },
+        {
+          type: 'object',
+          objectId: 'private-object',
+          preview: { properties: [{ name: 'token', value: 'NEVER-PRINT-SECRET' }] },
+        },
+      ],
+    },
+  })
+  assert.doesNotMatch(JSON.stringify(row), /NEVER-PRINT-SECRET|private-object/)
+  assert.doesNotMatch(
+    redact('{"secret_key":"NEVER-PRINT-SECRET","access_token":"NEVER-PRINT-SECRET"}'),
+    /NEVER-PRINT-SECRET/,
+  )
+  assert.doesNotMatch(
+    JSON.stringify(
+      redact({
+        preview: { properties: [{ name: 'token', value: 'NEVER-PRINT-SECRET' }] },
+        sourceMapURL: 'data:application/json;base64,NEVER-PRINT-SECRET',
+      }),
+    ),
+    /NEVER-PRINT-SECRET/,
+  )
+  assert.equal(redact({ headersCollected: false }).headersCollected, false)
+  assert.equal(redact({ headersCollected: 'NEVER-PRINT-SECRET' }).headersCollected, '[REDACTED]')
+})
+
+test('breakpoint cleanup still disables Debugger after target rejection and invalid conditions do not enable it', () =>
+  withWorkspace(async (root) => {
+    const f = await fixture()
+    const args = [
+      'cdp',
+      'breakpoint',
+      '--endpoint',
+      f.endpoint,
+      '--url',
+      'https://example.com/code.js',
+      '--seconds',
+      '1',
+      '--yes',
+      '--json',
+    ]
+    try {
+      assert.equal((await cli(root, ...args, '--condition', 'x'.repeat(4097))).status, 1)
+      assert.equal(f.calls.length, 0)
+      f.failMethods.add('Debugger.setBreakpointByUrl')
+      assert.equal((await cli(root, ...args)).status, 1)
+      assert(f.calls.some((c) => c.method === 'Debugger.disable'))
+      f.failMethods.clear()
+      f.calls.length = 0
+      f.failMethods.add('Debugger.removeBreakpoint')
+      const report = await cli(root, ...args)
+      assert.equal(report.status, 1)
+      assert.equal(JSON.parse(report.stdout).cleanupConfirmed, false)
+      assert(f.calls.some((c) => c.method === 'Debugger.disable'))
+      assert.doesNotMatch(report.stdout + report.stderr, /NEVER-PRINT-SECRET/)
+    } finally {
+      await f.close()
+    }
+  }))
 
 test('DevTools status distinguishes an open automation socket from a ready app without leaking errors', () =>
   withWorkspace(async (root) => {
@@ -350,11 +534,35 @@ test('DevTools launch cleans up the explicitly selected project after a partiall
         calls.map((call) => call[0]),
         ['auto', 'close'],
       )
+      assert.deepEqual(calls[1], ['close', '--project', root])
+      const closed = await cli(root, 'runtime', 'close', ...common)
+      assert.equal(closed.status, 1)
+      assert.match(closed.stderr, /Verified close requires/)
       assert.ok(calls.every((call) => call.includes(root)))
       assert.equal(readFileSync(join(root, 'project.config.json'), 'utf8'), config)
       assert.doesNotMatch(failed.stdout + failed.stderr, /NEVER-PRINT-SECRET/)
     } finally {
       await f.close()
+    }
+  }))
+
+test('verified DevTools close requires acknowledgement and actual port release', () =>
+  withWorkspace(async (root) => {
+    writeFileSync(join(root, 'project.config.json'), JSON.stringify({ appid, compileType: 'game' }))
+    const common = ['--project', root, '--protocol', 'devtools-game', '--timeout', '1', '--yes', '--json']
+    for (const closePort of [false, true]) {
+      const f = await fixture(false, closePort)
+      try {
+        if (!closePort)
+          await assert.rejects(waitForFreePort(Number(new URL(f.socket).port), 100), /cleanup unconfirmed/)
+        const r = await cli(root, 'runtime', 'close', '--endpoint', f.socket, ...common)
+        assert.equal(r.status, closePort ? 0 : 1)
+        assert(f.calls.some((call) => call.method === 'Tool.close'))
+        if (closePort) assert.equal(JSON.parse(r.stdout).automationPortReleased, true)
+        else assert.match(r.stderr, /cleanup unconfirmed/)
+      } finally {
+        await f.close()
+      }
     }
   }))
 

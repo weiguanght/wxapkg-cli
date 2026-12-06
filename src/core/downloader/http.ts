@@ -46,7 +46,10 @@ export async function requestBytes(
           await response.body?.cancel()
           const location = response.headers.get('location')
           if (!location || redirect === 5) throw new Error('Invalid or excessive redirects')
-          url = publicUrl(new URL(location, url).href)
+          const next = publicUrl(new URL(location, url).href)
+          if (url.protocol === 'https:' && next.protocol !== 'https:')
+            throw new Error('HTTPS downgrade redirect is not allowed')
+          url = next
           continue
         }
         if (!response.ok) {
@@ -79,13 +82,15 @@ export async function requestBytes(
       last =
         error.name === 'AbortError'
           ? 'Request timed out'
-          : /^(HTTP \d+|Download origin|Invalid or excessive|Response exceeds|Empty HTTP)/.test(error.message)
+          : /^(HTTP \d+|Download origin|HTTPS downgrade|Invalid or excessive|Response exceeds|Empty HTTP)/.test(
+              error.message,
+            )
           ? error.message
           : 'Network request failed'
     } finally {
       clearTimeout(timer)
     }
-    if (/HTTP 4\d\d|origin|size limit|redirects/.test(last)) break
+    if (/HTTP 4\d\d|origin|size limit|redirects|downgrade/.test(last)) break
     if (attempt + 1 < attempts) await new Promise((resolve) => setTimeout(resolve, 200 * (attempt + 1)))
   }
   throw new Error(last)

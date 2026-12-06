@@ -64,11 +64,15 @@ export async function captureNetwork(client: CdpClient, options: any) {
       })
     }
   })
-  let cleanupConfirmed = false
+  let cleanupConfirmed = false,
+    targetLost = false
   try {
     await client.call('Network.enable')
     await client.wait(options.seconds * 1000)
     await Promise.allSettled([...pending])
+  } catch (error) {
+    if (client.connected) throw error
+    targetLost = true
   } finally {
     off()
     try {
@@ -94,6 +98,7 @@ export async function captureNetwork(client: CdpClient, options: any) {
     cleanupConfirmed,
     headersCollected: false,
     opaqueBodiesOmitted: true,
+    targetLost,
   }
 }
 

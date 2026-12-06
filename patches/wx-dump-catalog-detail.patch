@@ -1,0 +1,256 @@
+diff --git a/crates/wx-dump-cli/src/commands/ilink.rs b/crates/wx-dump-cli/src/commands/ilink.rs
+index 0fcff12..ab277b9 100644
+--- a/crates/wx-dump-cli/src/commands/ilink.rs
++++ b/crates/wx-dump-cli/src/commands/ilink.rs
+@@ -8,16 +8,16 @@ use std::path::PathBuf;
+ use std::time::{Duration, Instant};
+ 
+ use clap::{Args, Subcommand};
+-use comfy_table::{presets::UTF8_FULL, Cell, ContentArrangement, Table};
++use comfy_table::{Cell, ContentArrangement, Table, presets::UTF8_FULL};
+ use console::style;
+ use wx_dump_remote::{
+     DownloadOptions, DownloadReport, Error as RemoteError, LoginStatus, MiniInfo, RecentItem,
+     Remote,
+ };
+ 
++use crate::Cli;
+ use crate::exit::ExitCode;
+ use crate::output::{ellipsize, emit_failure, emit_success, human_bytes};
+-use crate::Cli;
+ use wx_dump_core::i18n::Key;
+ 
+ /// Remote command group. Uses the selected independently authorized account.
+@@ -46,6 +46,8 @@ pub enum IlinkCommand {
+ 
+     /// Search the application-store catalogue.
+     CatalogSearch(SearchArgs),
++    /// Verify exact application-store listing; does not launch the application.
++    CatalogDetail(CatalogDetailArgs),
+ 
+     /// Search WeChat natively using the independently authorized iLink account.
+     WechatSearch(WechatSearchArgs),
+@@ -101,6 +103,11 @@ pub struct SearchArgs {
+     #[arg(long, default_value_t = 20, value_parser = clap::value_parser!(u32).range(1..=100))]
+     pub limit: u32,
+ }
++#[derive(Debug, Clone, Args)]
++pub struct CatalogDetailArgs {
++    #[arg(long)]
++    pub appid: String,
++}
+ 
+ #[derive(Debug, Clone, Args)]
+ pub struct WechatSearchArgs {
+@@ -258,6 +265,14 @@ pub fn run(args: &IlinkArgs, cli: &Cli) -> ExitCode {
+     match &args.command {
+         IlinkCommand::Status => run_status(&remote, cli),
+         IlinkCommand::Accounts(args) => run_accounts(&remote, args, cli),
++        IlinkCommand::CatalogDetail(args) => {
++            match wx_dump_remote::catalog::detail(&remote, &args.appid) {
++                Ok(data) => {
++                    emit_success("catalog-detail", cli.json, data, |data| println!("{data}"))
++                }
++                Err(error) => fail("catalog-detail", cli, &error),
++            }
++        }
+         IlinkCommand::WechatSearch(args) => {
+             match remote.wechat_search(&args.keyword, args.limit as usize, &args.appid) {
+                 Ok(data) => {
+@@ -909,7 +924,7 @@ fn run_delete(remote: &Remote, args: &DeleteArgs, cli: &Cli) -> ExitCode {
+ ///
+ /// Returns the project directory, or `None` when nothing could be reconstructed.
+ fn unpack_downloaded(report: &DownloadReport, cli: &Cli, beautify: bool) -> Option<String> {
+-    use wx_dump_core::pipeline::{unpack as run_unpack, Source, UnpackRequest};
++    use wx_dump_core::pipeline::{Source, UnpackRequest, unpack as run_unpack};
+ 
+     let usable: Vec<std::path::PathBuf> = report
+         .packages
+diff --git a/crates/wx-dump-cli/src/main.rs b/crates/wx-dump-cli/src/main.rs
+index e1c4fe2..0a8a304 100644
+--- a/crates/wx-dump-cli/src/main.rs
++++ b/crates/wx-dump-cli/src/main.rs
+@@ -119,6 +119,9 @@ pub enum Command {
+     /// Search Mini Programs in the application-store catalogue.
+     #[cfg(feature = "remote")]
+     CatalogSearch(commands::ilink::SearchArgs),
++    /// Verify exact application-store listing.
++    #[cfg(feature = "remote")]
++    CatalogDetail(commands::ilink::CatalogDetailArgs),
+ 
+     /// Search WeChat natively (including macOS), without a Windows search executable.
+     #[cfg(feature = "remote")]
+@@ -532,6 +535,13 @@ fn main() -> ProcExit {
+             &cli,
+         ),
+         #[cfg(feature = "remote")]
++        Command::CatalogDetail(args) => commands::ilink::run(
++            &commands::ilink::IlinkArgs::new(commands::ilink::IlinkCommand::CatalogDetail(
++                args.clone(),
++            )),
++            &cli,
++        ),
++        #[cfg(feature = "remote")]
+         Command::CatalogSearch(args) => commands::ilink::run(
+             &commands::ilink::IlinkArgs::new(commands::ilink::IlinkCommand::CatalogSearch(
+                 args.clone(),
+diff --git a/crates/wx-dump-remote/src/catalog.rs b/crates/wx-dump-remote/src/catalog.rs
+index 6720d20..d503d07 100644
+--- a/crates/wx-dump-remote/src/catalog.rs
++++ b/crates/wx-dump-remote/src/catalog.rs
+@@ -1,6 +1,6 @@
+ //! Bounded application-store keyword search. Credentials never leave the native component.
+ use crate::{Error, Remote, Result};
+-use serde_json::{json, Value};
++use serde_json::{Value, json};
+ use std::{collections::HashSet, io::Read, time::Duration};
+ 
+ const ENDPOINT: &str = "https://yybadaccess.3g.qq.com/v2/dynamicard_pcyyb?scene=search_result";
+@@ -19,6 +19,147 @@ fn percent(value: &str) -> String {
+         .collect()
+ }
+ 
++/// Exact authenticated store-detail lookup, not a keyword-search inference.
++/// No launch envelope or runtime login ticket is requested.
++pub fn detail(remote: &Remote, id: &str) -> Result<Value> {
++    if !appid(id) {
++        return Err(Error::InvalidArgument("invalid listing AppID".into()));
++    }
++    let account = remote.keepalive_current()?;
++    let c = account
++        .session
++        .as_ref()
++        .and_then(|s| s.ual.as_ref())
++        .ok_or_else(|| Error::NotLoggedIn("missing application-store authorization".into()))?;
++    if c.access_token.is_empty() || c.open_id.is_empty() {
++        return Err(Error::NotLoggedIn(
++            "missing application-store authorization".into(),
++        ));
++    }
++    let guid = c
++        .cookies
++        .iter()
++        .find(|(k, _)| k == "guid")
++        .map(|(_, v)| v.as_str())
++        .unwrap_or("");
++    let mut cookies: Vec<_> = c
++        .cookies
++        .iter()
++        .filter(|(k, _)| !matches!(k.as_str(), "openid" | "accesstoken"))
++        .map(|(k, v)| format!("{}={}", percent(k), percent(v)))
++        .collect();
++    cookies.push(format!("openid={}", percent(&c.open_id)));
++    cookies.push(format!("accesstoken={}", percent(&c.access_token)));
++    let stamp = std::time::SystemTime::now()
++        .duration_since(std::time::UNIX_EPOCH)
++        .map_err(|_| Error::Protocol("system clock unavailable".into()))?
++        .as_millis()
++        .to_string();
++    let response = crate::oauth::agent_no_redirects(Duration::from_secs(25))?
++        .post("https://yybadaccess.3g.qq.com/pc_yyb_client/pcyyb_get_app_detail")
++        .set("Content-Type", "application/json")
++        .set("Cookie", &cookies.join("; "))
++        .set("Origin", "https://pc.yyb.qq.com")
++        .set("Referer", "https://pc.yyb.qq.com/")
++        .set("User-Agent", "Mozilla/5.0")
++        .set("Ual-Access-Guid", guid)
++        .set("Ual-Access-Openid", &c.open_id)
++        .set("Ual-Access-Businessid", "pc_yyb")
++        .set("Ual-Access-Timestamp", &stamp)
++        .set(
++            "Ual-Access-Nonce",
++            &(rand::random::<u32>() % 10000).to_string(),
++        )
++        .set(
++            "Ual-Access-Requestid",
++            &format!("{:016x}", rand::random::<u64>()),
++        )
++        .send_string(
++            &json!({"env_info":{"guid":guid,"media_channel":"2100100018"},"pkg_name":id})
++                .to_string(),
++        )
++        .map_err(|_| Error::Network("application-store detail transport failed".into()))?;
++    if response.status() != 200 {
++        return Err(Error::Upstream(
++            "application-store detail HTTP failure".into(),
++        ));
++    }
++    let mut bytes = Vec::new();
++    response
++        .into_reader()
++        .take(LIMIT + 1)
++        .read_to_end(&mut bytes)
++        .map_err(|_| Error::Network("application-store detail read failed".into()))?;
++    if bytes.len() as u64 > LIMIT {
++        return Err(Error::Protocol(
++            "application-store detail exceeds 16 MiB".into(),
++        ));
++    }
++    let value = serde_json::from_slice(&bytes)
++        .map_err(|_| Error::Protocol("invalid application-store detail JSON".into()))?;
++    normalize_detail(&value, id)
++}
++
++fn normalize_detail(value: &Value, id: &str) -> Result<Value> {
++    // Missing code/data/apps is a malformed response, never a negative listing.
++    if number(&value["code"]) != Some(0) {
++        return Err(Error::Upstream("application-store detail rejected".into()));
++    }
++    let apps = value["data"]["apps"]
++        .as_object()
++        .ok_or_else(|| Error::Protocol("application-store detail missing apps map".into()))?;
++    let matches: Vec<_> = apps
++        .values()
++        .filter(|a| a["pkg_name"].as_str() == Some(id))
++        .collect();
++    if matches.len() > 1 {
++        return Err(Error::Protocol("ambiguous application-store detail".into()));
++    }
++    let (present, status, kind) = if let Some(app) = matches.first() {
++        (true, number(&app["status"]), number(&app["game_type"]))
++    } else {
++        (false, None, None)
++    };
++    if present && (status.is_none() || kind.is_none()) {
++        return Err(Error::Protocol("listing status/type missing".into()));
++    }
++    let listed = status == Some(1) && matches!(kind, Some(2 | 3));
++    Ok(
++        json!({"appid":id,"source":"yyb-detail","state":if listed {"listed"} else {"not-listed"},
++        "listed":listed,"catalogPresent":present,"status":status,"gameType":kind,"runtimeChecked":false}),
++    )
++}
++
++#[cfg(test)]
++mod listing_tests {
++    use super::*;
++    const ID: &str = "wx0123456789abcdef";
++    #[test]
++    fn listing_requires_exact_identity_and_status_not_search_presence() {
++        assert_eq!(normalize_detail(&json!({"code":0,"data":{"apps":{"a":{"pkg_name":ID,"status":1,"game_type":2,"token":"PRIVATE"}}}}), ID).unwrap()["listed"], true);
++        for apps in [
++            json!({}),
++            json!({"a":{"pkg_name":"wx1111111111111111","status":1,"game_type":2}}),
++            json!({"a":{"pkg_name":ID,"status":0,"game_type":2}}),
++        ] {
++            assert_eq!(
++                normalize_detail(&json!({"code":0,"data":{"apps":apps}}), ID).unwrap()["listed"],
++                false
++            );
++        }
++        assert!(
++            normalize_detail(&json!({"code":0,"data":{"apps":{"a":{"pkg_name":ID}}}}), ID).is_err()
++        );
++        for value in [
++            json!({}),
++            json!({"code":10,"data":{"apps":{}}}),
++            json!({"code":0,"data":{}}),
++        ] {
++            assert!(normalize_detail(&value, ID).is_err());
++        }
++    }
++}
++
+ pub fn search(remote: &Remote, keyword: &str, limit: usize) -> Result<Value> {
+     let keyword = keyword.trim();
+     if keyword.is_empty()

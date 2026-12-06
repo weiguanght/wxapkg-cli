@@ -1,0 +1,55 @@
+{
+  "schemaVersion": 1,
+  "checkedAt": "2026-12-05T17:38:24.639Z",
+  "appid": "wx6df5c33680634e7f",
+  "newAudioAdded": 0,
+  "sourceUrlsRewritten": false,
+  "existingNativeBgm": [
+    {
+      "name": "bgmHome1",
+      "source": "subpackages/audio/native/1a/1a47be7a-c1ce-49e1-9bd6-bc6999b4da61.2550e.mp3",
+      "durationSeconds": 16.992,
+      "bytes": 101952,
+      "sha256": "b0c6c1293c01f230e14478155b9241ebd5ce530a86da86cfc7292abcc653aa45",
+      "cdnContentIdentityVerified": false
+    },
+    {
+      "name": "bgmHome2",
+      "source": "subpackages/audio/native/1a/1a12e19a-b3bd-477e-92e3-bfdb76b7702a.6a68b.mp3",
+      "durationSeconds": 7.992,
+      "bytes": 47952,
+      "sha256": "e43804f7681b25cd768bfd4045a886903bb729b244c45fe80c3e8e5896940318",
+      "cdnContentIdentityVerified": false
+    }
+  ],
+  "cache": {
+    "gameCacheResources": 234,
+    "audioFiles": 16,
+    "audioAlreadyInGame": 16,
+    "cachePackageCount": 22,
+    "packageAudioEntries": 91,
+    "newPackageAudioContent": 0,
+    "ideHttpCacheFilesChecked": 1710,
+    "matchingIndependentMusicEntries": 0,
+    "physicalGameCacheFilesChecked": 235,
+    "unindexedMp3Candidates": 0
+  },
+  "cdn": {
+    "primaryMusicDirectory": "https://xcyyby.tiequangame.com/music_jz101/",
+    "primaryFailure": "TLS-connection-reset",
+    "alternateMusicDirectory": "https://cdngame.atomgameteam.com/minigame/music/",
+    "alternateCandidateStatus": 404,
+    "downloadedCount": 0,
+    "failedCount": 2
+  },
+  "credentialsModified": false,
+  "originalFilesModified": false,
+  "tests": {
+    "total": 95,
+    "passed": 95,
+    "addedAudioTests": 6
+  },
+  "manifestAdded": true,
+  "rawCacheOrAccountPathsPublished": false,
+  "temporaryInspectionFilesRemoved": true
+}

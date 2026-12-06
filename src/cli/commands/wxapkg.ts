@@ -20,6 +20,7 @@ wxCommand
   .option('-o, --output <path>', 'Set output path; defaults to a sibling directory named after the package')
   .option('--clear-output', 'Empty the specified output folder')
   .option('--json', 'Print a machine-readable result to stdout')
+  .option('--progress', 'Emit numeric per-file extraction/write progress as JSON lines to stderr')
   .description('Extract WeChat packages and restore gamecaches resources')
   .addArgument(new Argument('<packages...>', 'Package file, cache directory, gamecaches or cacheList.json'))
   .showHelpAfterError()
@@ -38,5 +39,6 @@ export interface WxConfigurator {
   output?: string
   clearOutput?: boolean
   json?: boolean
+  progress?: boolean
   packages: string[]
 }

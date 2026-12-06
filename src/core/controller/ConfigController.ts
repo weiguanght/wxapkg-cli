@@ -46,6 +46,9 @@ export class ConfigController {
   get WXJson() {
     return this.config.wx.json
   }
+  get WXProgress() {
+    return this.config.wx.progress
+  }
   get WxClearOutput() {
     return this.config.wx.clearOutput
   }

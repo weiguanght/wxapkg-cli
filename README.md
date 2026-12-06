@@ -17,6 +17,7 @@
 - 解包时自动关联同一 AppID 的资源缓存，包括桌面微信的 `applet/packages` / `applet/local` 布局
 - 通过可选 `wx-dump` CLI 组件扫码授权、查询账号状态、按 AppID 下载平台包并衔接本工具解包
 - 根据 Cocos 配置补齐远程 bundle 的配置、import、native 与资源 ZIP；支持离线预览、重试和完整性报告
+- 支持独立 CDN 的图片、音视频、字体、配置、模型、压缩包、脚本/样式、WASM 和二进制资源；JS/JSON/CSS 静态发现、显式清单与格式/预期 SHA256/大小校验，动态库存不冒充全量
 - 可对还原目录提取 API / 云函数候选并扫描疑似密钥
 - 支持本地应用索引、关键词搜索、授权应用宝搜索、macOS 原生微信搜索及应用详情查询
 - 支持账号列表 / 切换 / 显式删除、环境诊断、前台任务历史和脱敏实时进度
@@ -24,6 +25,8 @@
 - 支持校验式包级下载恢复、显式目标批量下载和脱敏诊断 ZIP
 - 支持本地 CDP 调试、临时网络 / wx API / 云函数观察、用户脚本管理和路由操作
 - 可通过官方开发者工具 CLI 启动指定项目作为外部运行宿主；不内置 GUI 或 Go 组件
+- 可连接隔离 macOS 开发者工具的原生 CDP，获取游戏日志/异常、上下文、网络与源码，设置临时条件断点
+- 支持隔离原生 IDE 前台生命周期、只读 CDP 重连、托管脚本热重载/卸载、动态路由观察、文件级解包进度和应用宝上架校验
 - 命令支持机器可读 JSON，便于 Agent 组合调用
 - 不包含 Electron、Web UI 或远程信息服务
 
@@ -121,6 +124,7 @@ git clone https://github.com/yiyihuohuo/wx-dump.git
 cd wx-dump
 git checkout ce784fb87266067e93c754361649017da134f9a5
 git apply /absolute/path/to/wxapkg-cli/patches/wx-dump-platform-artifacts.patch
+git apply /absolute/path/to/wxapkg-cli/patches/wx-dump-catalog-detail.patch
 cargo build --release --locked -p wx-dump-cli
 export WXAPKG_DUMP_BIN="$PWD/target/release/wx-dump"
 # Windows 使用 target/release/wx-dump.exe，并设置相应环境变量
@@ -192,6 +196,20 @@ npm start -- resources ./PROJECT --json
 
 `wx-dump` 是可选外部 MIT 组件，本 npm 包不内置其二进制或工作台界面。引用、分发或修改该组件时应保留其许可和版权声明。
 
+#### 通用独立 CDN 资源
+
+不限于音乐：图片、视频、字体、JSON、模型、压缩包、脚本/样式、着色器、WASM 和二进制均可下载。`resources` 默认静态扫描本地 JS/JSON/CSS，不执行游戏代码；额外 CDN 需要显式 `--allow-origin`。未知动态路径不枚举、猜 ID，也不宣称全量。
+
+```bash
+# 独立资源静态预览，无需 Cocos settings
+wxapkg resources ./PROJECT --cdn-only --dry-run --json
+# 仅下载明确清单，不扫描或重新下载 Cocos bundles
+wxapkg resources ./PROJECT --cdn-only --cdn-manifest ./cdn-files.json \
+  --allow-origin https://cdn.example.com -o ./CDN --json
+```
+
+清单支持 `url/path/type/sha256/bytes`；完整格式、验证级别和实测见 [通用 CDN 资源恢复](docs/CDN-RESOURCES.md)。旧 `--media-only/--media-manifest` 保留；`--no-media` 只跳过独立音频，`--no-cdn` 跳过所有独立 CDN 文件。恢复不自动改写 CDN 引用，不等于离线可运行。历史 BGM 排查见 [音频恢复记录](docs/CDN-AUDIO.md)。
+
 ### 索引、搜索、账号、扫描与诊断
 
 新增 `search`、`app`、`index`、`rules`、`doctor`、`netlog`、`jobs`，并扩展 `account` / `analyze` / `download`。完整用法、安全边界与本地存储说明见 [纯 CLI 扩展命令](docs/CLI-EXTENSIONS.md)。在线搜索仍需扫码授权，不启动工作台服务。
@@ -214,6 +232,12 @@ npm start -- cdp eval --endpoint ws://127.0.0.1:9420 --protocol devtools --expre
 ```
 
 运行时入口的协议、安全约束和实机验证范围见 [运行时 CLI](docs/RUNTIME-CLI.md)。官方自动化 WebSocket **不是裸 CDP**，基础库不支持的桥接域会明确失败；这不等于已实现独立 macOS WMPF 宿主或微信客户端调试。
+
+本轮 2/4/5 的实现、验证与剩余边界见 [功能补齐记录](docs/LIFECYCLE-245.md)。
+
+已下载《咸鱼要战斗》的隔离全功能实测结果见 [真实游戏测试报告](docs/GAME-REALTEST.md)，包含成功项、宿主限制与指定版本下载的失败记录。小游戏可显式使用 `runtime launch --devtools-launcher agent` 与 `--protocol devtools-game`；不新增 GUI 或 Go 依赖。
+
+旧 App 桥接不可用时，已在同一真实游戏验证隔离官方 IDE 的**原生 Chromium CDP**，包含日志/异常、Network/Fetch、源码和条件断点。启动与连接步骤见 [原生 CDP 实测](docs/CDP-NATIVE.md)；仍为 CLI，不改安装文件、原 AppID 或既有 IDE 配置。
 
 查看包类型、加密状态和文件数：
 

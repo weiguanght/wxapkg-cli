@@ -9,6 +9,7 @@ import { readGameCache } from '@core/extractor/GameCacheExtractor'
 import path from 'node:path'
 import { runRemote } from '@/cli/runRemote'
 import { runToolkit } from '@/cli/runToolkit'
+import { printFileProgress } from '@utils/progress'
 
 export async function main() {
   const config = getConfigurator()
@@ -52,6 +53,7 @@ export async function main() {
     wxAppId: getConfig('WXAppId'),
     mainSaveDir: getConfig('WXOutput'),
     gameCaches,
+    onProgress: getConfig('WXProgress') ? printFileProgress : undefined,
   })
   const outputDir = await controller.run()
   let placeholdersCreated = 0

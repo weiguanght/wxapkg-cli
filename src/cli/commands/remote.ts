@@ -63,6 +63,11 @@ export const downloadCommand = backendCommand(
   .option('--progress', 'Emit only structured, sanitized progress to stderr')
   .option('--no-history', 'Do not save a local foreground job summary')
   .option('--resume', 'Continue a matching tool-created download; revalidate retained artifacts')
+  .option('--media-manifest <file>', 'Explicit independent audio URL/path/SHA256 manifest for --resources')
+  .option('--cdn-manifest <file>', 'Explicit general CDN resource manifest for --resources')
+  .option('--allow-origin <url...>', 'Explicit additional resource/CDN origins')
+  .option('--no-media', 'Skip independent CDN audio during --resources')
+  .option('--no-cdn', 'Skip all independent CDN discovery during --resources')
 
 export const batchDownloadCommand = backendCommand(
   'download-batch',
@@ -83,11 +88,14 @@ export const batchDownloadCommand = backendCommand(
   .option('--format')
   .option('--progress')
   .option('--no-history')
+  .option('--allow-origin <url...>', 'Explicit additional resource/CDN origins')
+  .option('--no-media', 'Skip independent CDN audio during --resources')
+  .option('--no-cdn', 'Skip all independent CDN discovery during --resources')
 
 export const resourcesCommand = new Command('resources')
-  .description('Fill declared Cocos remote bundle resources in a restored project')
+  .description('Fill Cocos and independent CDN resources without executing game code')
   .configureOutput(outputConfig)
-  .addArgument(new Argument('<directory>', 'Restored project containing src/settings*.json'))
+  .addArgument(new Argument('<directory>', 'Restored project; Cocos settings optional with --cdn-only'))
   .option('-o, --output <path>', 'Destination; defaults to the project directory')
   .option('--server <url>', 'Override the resource server explicitly')
   .option('--allow-origin <url...>', 'Additional allowed redirect origins')
@@ -99,6 +107,12 @@ export const resourcesCommand = new Command('resources')
   .option('--json', 'Print a machine-readable result')
   .option('--progress', 'Emit structured resource progress to stderr')
   .option('--no-history', 'Do not save a local foreground job summary')
+  .option('--media-manifest <file>', 'Explicit schemaVersion:1 audio URL/path/optional SHA256 manifest')
+  .option('--media-only', 'Only recover independent audio; no Cocos settings or bundle downloads required')
+  .option('--no-media', 'Skip independent CDN audio; other types remain enabled')
+  .option('--cdn-manifest <file>', 'Explicit schemaVersion:1 CDN URL/path/type/optional SHA256/bytes manifest')
+  .option('--cdn-only', 'Only recover independent CDN files; no Cocos settings or bundles required')
+  .option('--no-cdn', 'Skip all independent CDN discovery and only process Cocos bundles')
   .action(() => {})
 
 export const remoteCommands = [loginCommand, accountCommand, downloadCommand, batchDownloadCommand, resourcesCommand]

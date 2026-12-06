@@ -68,10 +68,25 @@ export async function requireFreePort(port: number) {
       socket.destroy()
       reject(new Error('Requested automation port is already in use; select another port'))
     })
-    socket.once('error', () => resolve())
+    socket.once('error', (error: NodeJS.ErrnoException) =>
+      error.code === 'ECONNREFUSED' ? resolve() : reject(new Error('Cannot confirm automation port availability')),
+    )
     socket.once('timeout', () => {
       socket.destroy()
       reject(new Error('Cannot confirm automation port availability'))
     })
   })
+}
+
+export async function waitForFreePort(port: number, timeout: number) {
+  const deadline = Date.now() + timeout
+  do {
+    try {
+      await requireFreePort(port)
+      return
+    } catch {
+      await new Promise((resolve) => setTimeout(resolve, 200))
+    }
+  } while (Date.now() < deadline)
+  throw new Error('DevTools cleanup unconfirmed: automation port is still in use; close only the selected project')
 }

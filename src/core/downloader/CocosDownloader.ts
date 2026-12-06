@@ -1,8 +1,12 @@
 import fs from 'node:fs'
 import path from 'node:path'
+import { createHash } from 'node:crypto'
 import { assertOutputFile, resolveOutputDirectory } from '@utils/outputPaths'
 import { normalizeWxapkgPath } from '@utils/wxapkgArchive'
 import { parallel, publicUrl, redactUrl, requestBytes, writeAtomic } from './http'
+import { AUDIO_EXTENSION, AssetType, discoverRemoteAssets, readAssetManifest } from './RemoteAssets'
+import { AssetValidation, validateAsset } from './AssetValidation'
+import { validateAudio } from './AudioValidation'
 
 export interface ResourceOptions {
   onProgress?: (event: { phase: string; completed: number; total: number }) => void
@@ -14,13 +18,25 @@ export interface ResourceOptions {
   concurrency: number
   timeout: number
   maxFileMib: number
+  cdn?: boolean
+  cdnOnly?: boolean
+  cdnManifest?: string
+  media?: boolean
+  mediaOnly?: boolean
+  mediaManifest?: string
 }
 type Resource = {
   path: string
   url: string
-  kind: 'config' | 'import' | 'native' | 'archive'
+  kind: 'config' | 'import' | 'native' | 'archive' | 'media' | 'cdn'
   state: 'planned' | 'downloaded' | 'existing' | 'failed'
   error?: string
+  assetType?: AssetType
+  validation?: AssetValidation
+  expectedBytes?: number
+  expectedSha256?: string
+  sha256?: string
+  bytes?: number
 }
 type Issue = { bundle: string; path?: string; reason: string }
 type Bundle = { name: string; server: URL; base: string; configFile: string }
@@ -107,9 +123,19 @@ function importExtension(config: any, index: string): string {
 }
 
 function validateResource(entry: Resource, data: Buffer): void {
+  if (entry.assetType) {
+    entry.validation = validateAsset(entry.path, data, entry.assetType, {
+      sha256: entry.expectedSha256,
+      bytes: entry.expectedBytes,
+    })
+    return
+  }
   if (!data.length) throw new Error('Resource response is empty')
   if (entry.path.endsWith('.json')) JSON.parse(data.toString('utf8').replace(/^\uFEFF/, ''))
   const extension = path.extname(entry.path).toLowerCase()
+  if (AUDIO_EXTENSION.test(entry.path)) validateAudio(entry.path, data)
+  if (entry.expectedSha256 && createHash('sha256').update(data).digest('hex') !== entry.expectedSha256)
+    throw new Error('Resource SHA256 mismatch')
   const signatures: Record<string, Buffer> = {
     '.png': Buffer.from([0x89, 0x50, 0x4e, 0x47, 13, 10, 26, 10]),
     '.jpg': Buffer.from([0xff, 0xd8]),
@@ -124,12 +150,52 @@ function validateResource(entry: Resource, data: Buffer): void {
     throw new Error('Invalid ZIP response')
 }
 
+export function validateCdnOptions(
+  options: Pick<ResourceOptions, 'cdn' | 'cdnOnly' | 'cdnManifest' | 'media' | 'mediaOnly' | 'mediaManifest'>,
+): void {
+  if (options.media === false && (options.mediaOnly || options.mediaManifest))
+    throw new Error('--no-media conflicts with --media-only or --media-manifest')
+  if (options.cdn === false && (options.cdnOnly || options.cdnManifest || options.mediaOnly || options.mediaManifest))
+    throw new Error('--no-cdn conflicts with independent CDN/audio flags')
+  if (options.mediaOnly && (options.cdnOnly || options.cdnManifest))
+    throw new Error('--media-only conflicts with --cdn-only or --cdn-manifest')
+  if (options.media === false && readAssetManifest(options.cdnManifest).some((f) => f.type === 'audio'))
+    throw new Error('--no-media conflicts with audio entries in --cdn-manifest')
+  readAssetManifest(options.mediaManifest, true)
+  readAssetManifest(options.cdnManifest)
+}
+
 export async function downloadCocosResources(input: string, options: ResourceOptions) {
+  for (const [value, maximum] of [
+    [options.concurrency, 10],
+    [options.timeout, 600],
+    [options.maxFileMib, 1024],
+  ]) {
+    if (!Number.isSafeInteger(value) || value < 1 || value > maximum)
+      throw new Error('Invalid resource concurrency, timeout or size limit')
+  }
   const source = resolveOutputDirectory(input)
   fs.statSync(source) // Require an existing input, unlike a new output directory.
   const output = resolveOutputDirectory(options.output || source)
+  validateCdnOptions(options)
+  const independentOnly = Boolean(options.mediaOnly || options.cdnOnly)
+  const manifestOnly = Boolean((options.mediaOnly && options.mediaManifest) || (options.cdnOnly && options.cdnManifest))
+  const mediaEnabled = options.cdn !== false && options.media !== false
+  const manifest = readAssetManifest(options.mediaManifest, true)
+  const cdnManifest = readAssetManifest(options.cdnManifest)
+  const discovery =
+    options.cdn === false || manifestOnly
+      ? { files: [], issues: [], dynamicBases: [], scannedFiles: 0, scannedBytes: 0 }
+      : discoverRemoteAssets(source, Boolean(options.mediaOnly), mediaEnabled)
+  const mediaDiscovery = {
+    files: discovery.files.filter((f) => f.type === 'audio'),
+    issues: discovery.issues.filter(
+      (i) => i.bundle === 'media' || /analysis failed|budget|source|link|tree|depth/i.test(i.reason),
+    ),
+    dynamicBases: discovery.dynamicBases.filter((b) => /\/(?:music|audio|bgm)[^/]*\/$/i.test(new URL(b).pathname)),
+  }
   const settings: any[] = []
-  for (const directory of ['', 'src']) {
+  for (const directory of independentOnly ? [] : ['', 'src']) {
     const parent = path.join(source, directory)
     const stat = fs.lstatSync(parent, { throwIfNoEntry: false })
     if (!stat) continue
@@ -138,22 +204,38 @@ export async function downloadCocosResources(input: string, options: ResourceOpt
       if (!/^settings(?:\.[^.]+)?\.json$/i.test(name)) continue
       const json = readJson(source, directory ? `${directory}/${name}` : name)
       const assets = json?.assets || json
-      if (Array.isArray(assets?.remoteBundles)) settings.push(assets)
+      if (!independentOnly && Array.isArray(assets?.remoteBundles)) settings.push(assets)
     }
   }
-  if (!settings.length) throw new Error('No supported Cocos settings*.json found in the project or src directory')
+  if (!settings.length && !independentOnly)
+    throw new Error(
+      'No supported Cocos settings*.json found in the project or src directory; use --cdn-only for independent CDN resources (or --media-only for audio)',
+    )
   const resources = new Map<string, Resource>(),
-    unresolved: Issue[] = []
+    unresolved: Issue[] = [...discovery.issues]
   const origins = new Set((options.allowOrigin || []).map((origin) => publicUrl(origin).origin))
   for (const assets of settings) {
     const server = options.server || assets.server || assets.remoteServerAddress
     if (server) origins.add(publicUrl(String(server)).origin)
   }
+  const destinationKeys = new Set<string>(),
+    destinationParents = new Set<string>()
   const add = (relative: string, url: string, kind: Resource['kind']): Resource => {
     const name = safePath(relative)
     assertOutputFile(output, path.join(output, name))
     const candidate = publicUrl(url)
     if (!origins.has(candidate.origin)) throw new Error('Resource origin is not allowed')
+    const key = name.toLowerCase()
+    if (!resources.has(name) && destinationKeys.has(key))
+      throw new Error('Case-insensitive resource destination conflict')
+    if (destinationParents.has(key)) throw new Error('Resource file/directory destination conflict')
+    const parts = key.split('/')
+    for (let i = 1; i < parts.length; i++) {
+      const parent = parts.slice(0, i).join('/')
+      if (destinationKeys.has(parent)) throw new Error('Resource file/directory destination conflict')
+      destinationParents.add(parent)
+    }
+    destinationKeys.add(key)
     const previous = resources.get(name)
     if (previous && previous.url !== candidate.href) throw new Error(`Conflicting resource destination: ${name}`)
     if (previous) return previous
@@ -161,6 +243,39 @@ export async function downloadCocosResources(input: string, options: ResourceOpt
     resources.set(name, entry)
     return entry
   }
+  const mediaRequiredOrigins = new Set<string>(),
+    cdnRequiredOrigins = new Set<string>()
+  for (const f of [...discovery.files, ...manifest, ...cdnManifest]) {
+    const origin = publicUrl(f.url).origin
+    if (!origins.has(origin)) {
+      cdnRequiredOrigins.add(origin)
+      if (f.type === 'audio') mediaRequiredOrigins.add(origin)
+      continue
+    }
+    const entry = add(f.path, f.url, f.type === 'audio' ? 'media' : 'cdn')
+    if (entry.assetType && entry.assetType !== f.type) throw new Error('Conflicting CDN resource type')
+    entry.assetType = f.type
+    if (f.sha256) {
+      if (entry.expectedSha256 && entry.expectedSha256 !== f.sha256) throw new Error('Conflicting CDN SHA256')
+      entry.expectedSha256 = f.sha256
+    }
+    if (f.bytes !== undefined) {
+      if (entry.expectedBytes !== undefined && entry.expectedBytes !== f.bytes)
+        throw new Error('Conflicting CDN expected bytes')
+      entry.expectedBytes = f.bytes
+    }
+  }
+  for (const origin of cdnRequiredOrigins)
+    unresolved.push({
+      bundle: mediaRequiredOrigins.has(origin) ? 'media' : 'cdn',
+      path: origin,
+      reason: 'CDN origin requires explicit --allow-origin; no request was sent to this origin',
+    })
+  if (independentOnly && !manifest.length && !cdnManifest.length && !discovery.files.length && !discovery.issues.length)
+    unresolved.push({
+      bundle: options.mediaOnly ? 'media' : 'cdn',
+      reason: 'No explicit or statically resolvable CDN files found',
+    })
   const fetchFile = async (entry: Resource) => {
     if (options.dryRun) return
     try {
@@ -171,7 +286,12 @@ export async function downloadCocosResources(input: string, options: ResourceOpt
         if (!existing.size) throw new Error('Existing resource is empty; use --overwrite')
         if (existing.size > options.maxFileMib * 1024 * 1024)
           throw new Error('Existing resource exceeds the file size limit')
-        validateResource(entry, fs.readFileSync(target))
+        const data = fs.readFileSync(target)
+        validateResource(entry, data)
+        if (entry.assetType || AUDIO_EXTENSION.test(entry.path)) {
+          entry.bytes = data.length
+          entry.sha256 = createHash('sha256').update(data).digest('hex')
+        }
         entry.state = 'existing'
         return
       }
@@ -182,6 +302,10 @@ export async function downloadCocosResources(input: string, options: ResourceOpt
       })
       validateResource(entry, data)
       writeAtomic(output, target, data)
+      if (entry.assetType || AUDIO_EXTENSION.test(entry.path)) {
+        entry.bytes = data.length
+        entry.sha256 = createHash('sha256').update(data).digest('hex')
+      }
       entry.state = 'downloaded'
     } catch (error) {
       entry.state = 'failed'
@@ -301,7 +425,7 @@ export async function downloadCocosResources(input: string, options: ResourceOpt
     options.concurrency,
     fetchFile,
   )
-  const game = readJson(source, 'game.json') ?? readJson(source, 'app-config.json'),
+  const game = independentOnly ? null : readJson(source, 'game.json') ?? readJson(source, 'app-config.json'),
     missingSubpackages: string[] = []
   for (const subpackage of game?.subPackages || game?.subpackages || []) {
     const root = safePath(String(subpackage.root).replace(/^\/+|\/+$/g, ''))
@@ -325,7 +449,66 @@ export async function downloadCocosResources(input: string, options: ResourceOpt
     unresolved,
     missingSubpackages,
     resourcesComplete,
-    projectComplete: resourcesComplete && !missingSubpackages.length,
+    projectComplete: !independentOnly && resourcesComplete && !missingSubpackages.length,
+    completenessScope: independentOnly ? 'known-independent-cdn-files' : 'declared-cocos-and-known-cdn-files',
+    cdn: {
+      enabled: options.cdn !== false,
+      scope: manifestOnly
+        ? 'explicit-manifest-only'
+        : options.mediaOnly
+        ? 'static-audio-and-explicit-manifest'
+        : 'static-js-json-css-and-explicit-manifest',
+      scannedFiles: discovery.scannedFiles,
+      scannedBytes: discovery.scannedBytes,
+      staticCandidateCount: discovery.files.length,
+      manifestFileCount: manifest.length + cdnManifest.length,
+      dynamicBases: discovery.dynamicBases,
+      requiredOrigins: [...cdnRequiredOrigins],
+      fileCount: items.filter((e) => e.assetType).length,
+      downloadedCount: items.filter((e) => e.assetType && e.state === 'downloaded').length,
+      existingCount: items.filter((e) => e.assetType && e.state === 'existing').length,
+      failedCount: items.filter((e) => e.assetType && e.state === 'failed').length,
+      byType: Object.fromEntries(
+        [...new Set(items.map((e) => e.assetType).filter(Boolean))].map((type) => [
+          type,
+          items.filter((e) => e.assetType === type).length,
+        ]),
+      ),
+      knownFilesComplete: items.some((e) => e.assetType)
+        ? !options.dryRun &&
+          !cdnRequiredOrigins.size &&
+          items.filter((e) => e.assetType).every((e) => e.state === 'existing' || e.state === 'downloaded')
+        : null,
+      dynamicInventoryComplete:
+        options.cdn === false || manifestOnly ? null : !discovery.dynamicBases.length && !discovery.issues.length,
+      fullInventoryComplete: null,
+      dependencyDiscovery: 'not-performed',
+      sourceUrlsRewritten: false,
+    },
+    media: {
+      enabled: mediaEnabled,
+      scope: manifestOnly ? 'explicit-manifest-only' : 'static-audio-and-explicit-manifest',
+      scannedFiles: discovery.scannedFiles,
+      scannedBytes: discovery.scannedBytes,
+      staticCandidateCount: mediaDiscovery.files.length,
+      manifestFileCount: manifest.length + cdnManifest.filter((f) => f.type === 'audio').length,
+      dynamicBases: mediaDiscovery.dynamicBases,
+      requiredOrigins: [...mediaRequiredOrigins],
+      fileCount: items.filter((e) => e.kind === 'media').length,
+      downloadedCount: items.filter((e) => e.kind === 'media' && e.state === 'downloaded').length,
+      existingCount: items.filter((e) => e.kind === 'media' && e.state === 'existing').length,
+      failedCount: items.filter((e) => e.kind === 'media' && e.state === 'failed').length,
+      knownFilesComplete: items.some((e) => e.kind === 'media')
+        ? !options.dryRun &&
+          !mediaRequiredOrigins.size &&
+          items.filter((e) => e.kind === 'media').every((e) => e.state === 'existing' || e.state === 'downloaded')
+        : null,
+      dynamicInventoryComplete:
+        !mediaEnabled || manifestOnly
+          ? null
+          : mediaDiscovery.dynamicBases.length === 0 && mediaDiscovery.issues.length === 0,
+      sourceUrlsRewritten: false,
+    },
     files: items,
   }
 }

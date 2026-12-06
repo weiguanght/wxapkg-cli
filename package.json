@@ -23,7 +23,7 @@
     "run": "node -r tsx/cjs -r tsconfig-paths/register src/index.ts",
     "check": "tsc --noEmit",
     "pretest": "npm run build",
-    "test": "node -r tsx/cjs -r tsconfig-paths/register --test test/core.test.ts test/cli.test.ts test/downloader.test.ts test/toolkit.test.ts test/runtime.test.ts",
+    "test": "node -r tsx/cjs -r tsconfig-paths/register --test test/core.test.ts test/cli.test.ts test/downloader.test.ts test/toolkit.test.ts test/runtime.test.ts test/lifecycle.test.ts test/audio.test.ts test/cdn.test.ts",
     "format:check": "prettier --check \"src/**/*.ts\" \"test/**/*.ts\" package.json"
   },
   "dependencies": {

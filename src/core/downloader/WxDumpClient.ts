@@ -159,6 +159,9 @@ export class WxDumpClient {
   catalogSearch(keyword: string, limit: number) {
     return this.call(['catalog-search', '--keyword', keyword, '--limit', String(limit)])
   }
+  catalogDetail(appid: string) {
+    return this.call(['catalog-detail', '--appid', appid])
+  }
   wechatSearch(keyword: string, limit: number, hostAppid?: string) {
     return this.call([
       'wechat-search',
@@ -199,6 +202,7 @@ export class WxDumpClient {
     return {
       accountManagement: /^\s+accounts\s/m.test(result.stdout),
       catalogSearch: /^\s+catalog-search\s/m.test(result.stdout),
+      catalogDetail: /^\s+catalog-detail\s/m.test(result.stdout),
       wechatSearch: /^\s+wechat-search\s/m.test(result.stdout),
       remoteInfo: /^\s+remote-info\s/m.test(result.stdout),
     }

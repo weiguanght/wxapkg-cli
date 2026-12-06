@@ -12,7 +12,7 @@ export class CdpTargetError extends Error {
       ? 'timeout'
       : /not open|not ready|connection lost/.test(message)
       ? 'not-ready'
-      : /unimplemented|not supported|method not found/.test(message)
+      : error?.code === -32601 || /unimplemented|not supported|method not found|wasn't found/.test(message)
       ? 'unsupported'
       : 'rejected'
     super(`Target command failed (${category}); raw details omitted`)
@@ -38,40 +38,53 @@ export function localEndpoint(input: string): URL {
     throw new Error('CDP endpoints must use a numeric loopback address without credentials, query or fragment')
   return url
 }
-export async function getTargets(endpoint: string, timeout = 5000): Promise<any[]> {
+async function debugJson(endpoint: string, route: string, timeout: number) {
   const base = localEndpoint(endpoint)
   if (!['http:', 'https:'].includes(base.protocol) || base.pathname !== '/')
     throw new Error('Target discovery needs a loopback HTTP base URL')
-  const data: any = await new Promise((resolve, reject) => {
-    const request = (base.protocol === 'https:' ? https : http).get(
-      new URL('/json/list', base),
-      { timeout },
-      (response) => {
-        if (response.statusCode !== 200) {
-          response.resume()
-          reject(new Error('CDP discovery endpoint did not return HTTP 200'))
-          return
+  return await new Promise<any>((resolve, reject) => {
+    const request = (base.protocol === 'https:' ? https : http).get(new URL(route, base), { timeout }, (response) => {
+      if (response.statusCode !== 200) {
+        response.resume()
+        reject(new Error('CDP discovery endpoint did not return HTTP 200'))
+        return
+      }
+      const chunks: Buffer[] = []
+      let bytes = 0
+      response.on('data', (chunk) => {
+        bytes += chunk.length
+        if (bytes > 4 * 1024 * 1024) request.destroy(new Error('CDP target response too large'))
+        else chunks.push(chunk)
+      })
+      response.on('end', () => {
+        try {
+          resolve(JSON.parse(Buffer.concat(chunks).toString('utf8')))
+        } catch {
+          reject(new Error('Invalid CDP target JSON'))
         }
-        const chunks: Buffer[] = []
-        let bytes = 0
-        response.on('data', (chunk) => {
-          bytes += chunk.length
-          if (bytes > 4 * 1024 * 1024) request.destroy(new Error('CDP target response too large'))
-          else chunks.push(chunk)
-        })
-        response.on('end', () => {
-          try {
-            resolve(JSON.parse(Buffer.concat(chunks).toString('utf8')))
-          } catch {
-            reject(new Error('Invalid CDP target JSON'))
-          }
-        })
-        response.on('error', () => reject(new Error('CDP discovery read failed')))
-      },
-    )
+      })
+      response.on('error', () => reject(new Error('CDP discovery read failed')))
+    })
     request.on('timeout', () => request.destroy(new Error('CDP discovery timed out')))
     request.on('error', () => reject(new Error('Cannot reach the loopback CDP discovery endpoint')))
   })
+}
+export async function getBrowserSocket(endpoint: string, timeout = 5000) {
+  const base = localEndpoint(endpoint),
+    value = await debugJson(endpoint, '/json/version', timeout)
+  const socket = localEndpoint(value?.webSocketDebuggerUrl)
+  if (
+    !['ws:', 'wss:'].includes(socket.protocol) ||
+    socket.hostname !== base.hostname ||
+    socket.port !== base.port ||
+    !socket.pathname.startsWith('/devtools/browser/')
+  )
+    throw new Error('Browser discovery refers to a different endpoint')
+  return socket.toString()
+}
+export async function getTargets(endpoint: string, timeout = 5000): Promise<any[]> {
+  const base = localEndpoint(endpoint),
+    data = await debugJson(endpoint, '/json/list', timeout)
   if (!Array.isArray(data) || data.length > 200) throw new Error('Invalid CDP target list')
   return data
     .filter(
@@ -81,17 +94,24 @@ export async function getTargets(endpoint: string, timeout = 5000): Promise<any[
       const ws = localEndpoint(item.webSocketDebuggerUrl)
       if (!['ws:', 'wss:'].includes(ws.protocol) || ws.hostname !== base.hostname || ws.port !== base.port)
         throw new Error('CDP target refers to a different endpoint')
-      return {
+      const target = {
         id: safeText(item.id, 512),
         type: safeText(item.type, 64),
         title: safeText(item.title, 200),
         url: safeUrl(item.url),
         socket: ws.toString(),
       }
+      if (typeof item.url !== 'string' || item.url.length > 8192) throw new Error('Invalid CDP target URL')
+      // Keep identity exact internally, without serializing the unredacted URL
+      // into public discovery reports. Redacted URLs are not identity selectors.
+      return Object.defineProperty(target, 'rawUrl', { value: item.url, enumerable: false })
     })
 }
 
 export class CdpClient {
+  get connected() {
+    return !this.closed && this.socket.readyState === WebSocket.OPEN
+  }
   private next = 1
   private pending = new Map<
     number | string,
@@ -126,7 +146,7 @@ export class CdpClient {
         if (message.error) entry.reject(new CdpTargetError(message.error))
         else entry.resolve(message.result || {})
       } else if (typeof message.method === 'string' && /^[A-Za-z]+\.[A-Za-z\d]+$/.test(message.method)) {
-        if (this.protocol === 'devtools' && message.method === 'App.CDPEvent') {
+        if (this.protocol.startsWith('devtools') && message.method === 'App.CDPEvent') {
           message = { method: `${message.params?.domain}.${message.params?.event}`, params: message.params?.params }
           if (!/^[A-Za-z]+\.[A-Za-z\d]+$/.test(message.method)) return
         }
@@ -153,7 +173,7 @@ export class CdpClient {
   }
   static async connect(endpoint: string, target?: string, timeout = 10000, protocol = 'cdp', domain = 'default') {
     let url = localEndpoint(endpoint)
-    if (protocol === 'devtools' && (!['ws:', 'wss:'].includes(url.protocol) || target))
+    if (protocol.startsWith('devtools') && (!['ws:', 'wss:'].includes(url.protocol) || target))
       throw new Error('DevTools automation requires a direct loopback WebSocket endpoint, without --target')
     if (['http:', 'https:'].includes(url.protocol)) {
       const targets = await getTargets(endpoint, timeout)
@@ -186,10 +206,11 @@ export class CdpClient {
   async call(method: string, params: any = {}): Promise<any> {
     if (!/^[A-Za-z]+\.[A-Za-z\d]+$/.test(method) || method === 'Page.getFrameTree' || /\.crash$/.test(method))
       return Promise.reject(new Error('Invalid or explicitly unsafe CDP method'))
-    if (this.protocol === 'devtools') {
+    if (this.protocol.startsWith('devtools')) {
       if (
         [
           'Tool.getInfo',
+          'Tool.invokeGameMethod',
           'Tool.close',
           'App.exit',
           'App.getCurrentPage',
@@ -206,6 +227,14 @@ export class CdpClient {
           throw new Error(
             'DevTools automation evaluates in the app context; use CDP domains for context-specific operations',
           )
+        if (this.protocol === 'devtools-game') {
+          const result = await this.rpc('Tool.invokeGameMethod', {
+            method: 'evaluate',
+            data: { functionDeclaration: `function(){return (${params.expression})}`, args: [] },
+          })
+          if (result?.status !== 0) throw new CdpTargetError({ message: 'Game expression rejected' })
+          return { result: { value: result.value } }
+        }
         const result = await this.rpc('App.callFunction', {
           // Some foundation libraries reconstruct the declaration as a plain
           // Function and lose its async modifier. The host awaits returned
@@ -228,7 +257,7 @@ export class CdpClient {
     if (this.closed || this.socket.readyState !== WebSocket.OPEN)
       return Promise.reject(new Error('CDP connection is not open'))
     if (this.pending.size >= 128) return Promise.reject(new Error('Too many pending CDP commands'))
-    const id = this.protocol === 'devtools' ? randomUUID() : this.next++,
+    const id = this.protocol.startsWith('devtools') ? randomUUID() : this.next++,
       message = JSON.stringify({ id, method, params })
     if (Buffer.byteLength(message) > 2 * 1024 * 1024) return Promise.reject(new Error('CDP command exceeds 2 MiB'))
     return new Promise((resolve, reject) => {

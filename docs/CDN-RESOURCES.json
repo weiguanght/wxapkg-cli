@@ -1,0 +1,61 @@
+{
+  "schemaVersion": 1,
+  "testedAt": "2026-12-06T07:24:45.339Z",
+  "game": "咸鱼要战斗",
+  "originalGameModified": false,
+  "credentialsRead": false,
+  "gameCodeExecuted": false,
+  "scope": "two-declared-non-audio-CDN-files-not-full-game-inventory",
+  "realGet": {
+    "exitCode": 0,
+    "downloadedCount": 2,
+    "failedCount": 0,
+    "files": [
+      {
+        "path": "cdn/wb.atomgameteam.com/minigame/gameRes/jwdyx/wx/remote/subGameCommon/config.71ae8.json",
+        "url": "https://wb.atomgameteam.com/minigame/gameRes/jwdyx/wx/remote/subGameCommon/config.71ae8.json",
+        "state": "downloaded",
+        "assetType": "config",
+        "bytes": 3109,
+        "sha256": "28532978f126596029be2a79f842af51556cb97fd30c64e7cfd05471fd02feb0",
+        "validation": {
+          "format": "json-syntax",
+          "expectedSha256Verified": true,
+          "expectedBytesVerified": true,
+          "fullDecodePerformed": false
+        }
+      },
+      {
+        "path": "cdn/wb.atomgameteam.com/minigame/gameRes/jwdyx/wx/remote/subGameShoot/native/6a/6a1a46e9-5e56-4afb-a53a-7e11f78ae068.8403b.png",
+        "url": "https://wb.atomgameteam.com/minigame/gameRes/jwdyx/wx/remote/subGameShoot/native/6a/6a1a46e9-5e56-4afb-a53a-7e11f78ae068.8403b.png",
+        "state": "downloaded",
+        "assetType": "image",
+        "bytes": 72,
+        "sha256": "7fc942ab8fe553485f48d80840515992ec07b4a4fdf9c37b8b7aae4162034861",
+        "validation": {
+          "format": "signature-container",
+          "expectedSha256Verified": true,
+          "expectedBytesVerified": true,
+          "fullDecodePerformed": false
+        }
+      }
+    ]
+  },
+  "revalidation": {
+    "exitCode": 0,
+    "existingCount": 2,
+    "downloadedCount": 0
+  },
+  "staticPreview": {
+    "exitCode": 0,
+    "dryRun": true,
+    "scannedFiles": 1303,
+    "scannedBytes": 11443922,
+    "staticCandidateCount": 4,
+    "dynamicBaseCount": 2,
+    "requiredOriginCount": 3,
+    "unresolvedCount": 13
+  },
+  "fullInventoryComplete": null,
+  "temporaryOutputRemoved": true
+}

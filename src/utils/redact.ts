@@ -8,7 +8,7 @@ export function redact(value: unknown, depth = 0): any {
   if (depth > 10) return '[OMITTED:depth]'
   if (typeof value === 'string')
     return safeText(value, 4096).replace(
-      /\b(token|secret|password|cookie|authorization|session[_-]?key)\s*[:=]\s*[^\s,;]+/gi,
+      /\b(token|(?:access|refresh)[_-]?token|secret(?:[_-]?key)?|password|cookie|authorization|session[_-]?key|openid|unionid)["']?\s*[:=]\s*(?:"[^"\n]*"|'[^'\n]*'|[^\s,;]+)/gi,
       '$1=[REDACTED]',
     )
   if (typeof value === 'number') return Number.isFinite(value) ? value : null
@@ -16,13 +16,19 @@ export function redact(value: unknown, depth = 0): any {
   if (Array.isArray(value)) return value.slice(0, 1000).map((item) => redact(item, depth + 1))
   if (!value || typeof value !== 'object') return null
   const out: Record<string, unknown> = Object.create(null)
+  const privateNamedValue = typeof value['name'] === 'string' && privateKey.test(value['name'])
   for (const key of Object.keys(value).slice(0, 100)) {
     if (['__proto__', 'prototype', 'constructor'].includes(key)) continue
-    out[safeText(key, 128)] = privateKey.test(key)
-      ? '[REDACTED]'
-      : typeof value[key] === 'string' && /^(body|postData|payloadData|scriptSource)$/i.test(key)
-      ? '[OMITTED:raw-body]'
-      : redact(value[key], depth + 1)
+    out[safeText(key, 128)] =
+      key === 'headersCollected' && typeof value[key] === 'boolean'
+        ? value[key]
+        : privateKey.test(key) || (privateNamedValue && key === 'value')
+        ? '[REDACTED]'
+        : key === 'sourceMapURL' && typeof value[key] === 'string' && /^data:/i.test(value[key])
+        ? '[OMITTED:inline-source-map]'
+        : typeof value[key] === 'string' && /^(body|postData|payloadData|scriptSource)$/i.test(key)
+        ? '[OMITTED:raw-body]'
+        : redact(value[key], depth + 1)
   }
   return out
 }

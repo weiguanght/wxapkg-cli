@@ -650,7 +650,8 @@ test('resources stage config, packed imports and native downloads, then validate
         requests.push(request.url || '')
         if (request.url?.endsWith('config.v1.json')) response.end(JSON.stringify(config))
         else if (request.url?.endsWith('.png')) response.end(png)
-        else if (request.url?.endsWith('.mp3')) response.end('ID3test')
+        else if (request.url?.endsWith('.mp3'))
+          response.end(Buffer.concat([Buffer.from([255, 251, 144, 0]), Buffer.alloc(413)]))
         else if (request.url?.includes('/audio.')) response.end(JSON.stringify([0, 'music', '.mp3', 30]))
         else response.end(JSON.stringify([{ fmt: '0' }]))
       },

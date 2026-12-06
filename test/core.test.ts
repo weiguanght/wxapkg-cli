@@ -10,6 +10,8 @@ import { flashDisk } from '../src/core/controller/SaveController'
 import { makePackage, withWorkspace } from './fixtures'
 import { generateMissingProjectFiles } from '../src/utils/placeholders'
 import { readGameCache } from '../src/core/extractor/GameCacheExtractor'
+import { pluginHelperAliases } from '../src/core/parser/wxapkg/PluginHelpers'
+import { SaveAble } from '../src/core/controller/SaveController'
 
 initializeConfig({
   global: { logLevel: 'error', command: 'unpack' },
@@ -22,6 +24,32 @@ initializeConfig({
     depth: 1,
     packages: [],
   },
+})
+
+test('restores only missing exact plugin compiler helpers, including transitive helper imports', () => {
+  const helper = Buffer.from('exports._ = require("./_type_of")._;')
+  const files = new Map<string, SaveAble>([
+    ['__plugin__/wx0123456789abcdef/2d.js', 'require("../@swc/runtime/_instanceof");'],
+    ['@swc/runtime/_instanceof.js', helper],
+    ['@swc/runtime/_type_of.js', 'exports._ = function(v){return typeof v}'],
+    ['app.js', 'private application source'],
+  ])
+  const aliases = pluginHelperAliases(files)
+  assert.deepEqual([...aliases.keys()].sort(), [
+    '__plugin__/@swc/runtime/_instanceof.js',
+    '__plugin__/@swc/runtime/_type_of.js',
+  ])
+  assert.equal(aliases.get('__plugin__/@swc/runtime/_instanceof.js'), helper)
+  for (const [name, content] of aliases) files.set(name, content)
+  assert.equal(pluginHelperAliases(files).size, 0)
+  files.set(
+    '__plugin__/wx0123456789abcdef/2d.js',
+    'require("../../app"); require("../@swc/runtime/missing"); require(dynamic);',
+  )
+  assert.equal(pluginHelperAliases(files).size, 0)
+  files.set('__plugin__/wx0123456789abcdef/2d.js', 'require("../@swc/runtime/_instanceof")')
+  files.set('__plugin__/@swc/runtime/_instanceof.js', 'existing helper')
+  assert.equal(pluginHelperAliases(files).size, 0)
 })
 
 test('normalizes archive paths and rejects escape paths', () => {

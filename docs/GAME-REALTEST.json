@@ -1,0 +1,1209 @@
+{
+  "schemaVersion": 1,
+  "date": "2026-12-05",
+  "environment": {
+    "platform": "darwin",
+    "architecture": "x64",
+    "node": "24.4.0",
+    "devtoolsUI": "Stable 2.02.2608060",
+    "sdk": "3.6.6"
+  },
+  "sample": {
+    "name": "咸鱼要战斗",
+    "appid": "wx6df5c33680634e7f",
+    "originalFiles": 2398,
+    "originalBytes": 206752676,
+    "originalArchives": 35,
+    "declaredSubpackages": 28
+  },
+  "usesMockService": false,
+  "fullFeatureAcceptance": false,
+  "userConfirmedEnteredGame": true,
+  "businessOperationsTested": false,
+  "phases": {
+    "offline": {
+      "counts": {
+        "passed": 39,
+        "not-applicable": 1
+      },
+      "tests": [
+        {
+          "id": "scan-game",
+          "state": "passed",
+          "exitCode": 0,
+          "milliseconds": 655,
+          "metrics": {
+            "packages": 35,
+            "gameCaches": 0
+          },
+          "stdoutSha256": "123b05454e488c544af9cb21d74707e48952521d6f2e3319724abb9d80492bfc",
+          "stderrSha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        {
+          "id": "scan-main-only",
+          "state": "passed",
+          "exitCode": 0,
+          "milliseconds": 563,
+          "metrics": {
+            "mainPackages": 6
+          },
+          "stdoutSha256": "a35b81c7b0809bd6c1a07cd8d812e0e3666c8bd767ff8169df7f2c0d4a789e01",
+          "stderrSha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        {
+          "id": "scan-system",
+          "state": "passed",
+          "exitCode": 0,
+          "milliseconds": 5526,
+          "metrics": {
+            "packages": 48,
+            "gameCaches": 1,
+            "samplePresent": true
+          },
+          "stdoutSha256": "5c56af82b202a463c34faf7d9460771993677f2d8b70ad4ca167a1717ac507c6",
+          "stderrSha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        {
+          "id": "info-all-archives",
+          "state": "passed",
+          "exitCode": 0,
+          "milliseconds": 536,
+          "metrics": {
+            "archives": 35,
+            "entries": 6764
+          },
+          "stdoutSha256": "929caf1406eaffb9fb526de53f29c91261b51eb60616f158f3acd97facbbadef",
+          "stderrSha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        {
+          "id": "info-main-files",
+          "state": "passed",
+          "exitCode": 0,
+          "milliseconds": 498,
+          "metrics": {
+            "entries": 1674,
+            "gameEntry": true
+          },
+          "stdoutSha256": "7b7248547f0b32eaae77cde4d7e30bbae3b62aa0c402d44e5dd79d1109a8ad93",
+          "stderrSha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        {
+          "id": "unpack-raw-real-main",
+          "state": "passed",
+          "exitCode": 0,
+          "milliseconds": 1102,
+          "metrics": {
+            "outputCreated": true
+          },
+          "stdoutSha256": "4b74482f2804c7a190d9be9ec9c14222d720abd2e96481d9c7392020c5d29ffa",
+          "stderrSha256": "a375a5342e600e5a4bcaf8ecbe15592432fa7e87393fd88c3c5e30ea6f16982c"
+        },
+        {
+          "id": "unpack-real-game-and-subpackages",
+          "state": "passed",
+          "exitCode": 0,
+          "milliseconds": 11337,
+          "metrics": {
+            "inputs": 29,
+            "gameEntriesRestored": true
+          },
+          "stdoutSha256": "26f2bbc1e6a7a9c68332828ca31dde5823384da99b27b2e2ee1460295c00e89e",
+          "stderrSha256": "23710d2574e453de93b96856a30deea2570e66108c09d67259119a68c36ded6c"
+        },
+        {
+          "id": "unpack-refuses-existing-project",
+          "state": "passed",
+          "exitCode": 1,
+          "milliseconds": 604,
+          "metrics": {
+            "expectedRejection": true
+          },
+          "stdoutSha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+          "stderrSha256": "5c336e078892b6dcbb2cfdca58d50f367b696188f7c30cc7d4805d78c3aae055"
+        },
+        {
+          "id": "analyze-real-game",
+          "state": "passed",
+          "exitCode": 0,
+          "milliseconds": 1146,
+          "metrics": {
+            "filesScanned": 1301,
+            "apiCandidates": 45,
+            "secretFindings": 1,
+            "htmlCreated": true
+          },
+          "stdoutSha256": "c2b90a10656bb1dc1fedd876d9eff151039dbdcf02720a0e8de286a08a1f33a9",
+          "stderrSha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        {
+          "id": "analyze-apis-only",
+          "state": "passed",
+          "exitCode": 0,
+          "milliseconds": 681,
+          "metrics": {
+            "filesScanned": 1301,
+            "requestedSectionPresent": true
+          },
+          "stdoutSha256": "97c838dd6346ffaa78af0013385d98e7d72dfda9cdf0967b38727b461b925e00",
+          "stderrSha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        {
+          "id": "analyze-secrets-only",
+          "state": "passed",
+          "exitCode": 0,
+          "milliseconds": 1005,
+          "metrics": {
+            "filesScanned": 1301,
+            "requestedSectionPresent": true
+          },
+          "stdoutSha256": "cdfef19c1a642e1f8c634011a70c23d373a59954b5943d9290c09e4dfddd2ea4",
+          "stderrSha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        {
+          "id": "rules-add",
+          "state": "passed",
+          "exitCode": 0,
+          "milliseconds": 501,
+          "metrics": {
+            "rules": 14
+          },
+          "stdoutSha256": "00b38d01de082ab66327938800ba691b4ab321c0ea30dac8e464f4f0eee17b4b",
+          "stderrSha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        {
+          "id": "rules-update",
+          "state": "passed",
+          "exitCode": 0,
+          "milliseconds": 501,
+          "metrics": {
+            "rules": 14
+          },
+          "stdoutSha256": "30a667073a522e277970b8c4d634f7800672a3ad34c8cbaf7b55ddc96f61605b",
+          "stderrSha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        {
+          "id": "rules-disable",
+          "state": "passed",
+          "exitCode": 0,
+          "milliseconds": 480,
+          "metrics": {
+            "rules": 14
+          },
+          "stdoutSha256": "40d7f8e6be3b3aaad8f73d38f9e96947119627b02e5f7f50fa50219c721d890d",
+          "stderrSha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        {
+          "id": "rules-enable",
+          "state": "passed",
+          "exitCode": 0,
+          "milliseconds": 481,
+          "metrics": {
+            "rules": 14
+          },
+          "stdoutSha256": "30a667073a522e277970b8c4d634f7800672a3ad34c8cbaf7b55ddc96f61605b",
+          "stderrSha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        {
+          "id": "rules-list",
+          "state": "passed",
+          "exitCode": 0,
+          "milliseconds": 756,
+          "metrics": {
+            "rules": 14
+          },
+          "stdoutSha256": "906267e9a437f2d940a1fcf3a9aa0da3a0a6cf23c72d5e8acc70e3342312936c",
+          "stderrSha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        {
+          "id": "rules-real-source-match",
+          "state": "passed",
+          "exitCode": 0,
+          "milliseconds": 989,
+          "metrics": {
+            "customRuleMatchedRealSource": true,
+            "findings": 78
+          },
+          "stdoutSha256": "eb26843d1adfceaee6bd80398676c077609bdb89a920b103bd42bc8016fe3841",
+          "stderrSha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        {
+          "id": "rules-remove",
+          "state": "passed",
+          "exitCode": 0,
+          "milliseconds": 472,
+          "metrics": {
+            "schemaVersion": 1,
+            "ok": true,
+            "rules": [
+              {
+                "id": "private-key",
+                "pattern": "-----BEGIN (?:RSA |EC |OPENSSH |DSA )?PRIVATE KEY-----",
+                "flags": "",
+                "severity": "high",
+                "enabled": true,
+                "builtin": true
+              },
+              {
+                "id": "aws-access-key",
+                "pattern": "\\b(?:AKIA|ASIA|AIDA|AROA)[A-Z0-9]{16}\\b",
+                "flags": "",
+                "severity": "high",
+                "enabled": true,
+                "builtin": true
+              },
+              {
+                "id": "aliyun-access-key",
+                "pattern": "\\bLTAI[A-Za-z0-9]{12,}\\b",
+                "flags": "",
+                "severity": "high",
+                "enabled": true,
+                "builtin": true
+              },
+              {
+                "id": "tencent-secret-id",
+                "pattern": "\\bAKID[A-Za-z0-9]{13,}\\b",
+                "flags": "",
+                "severity": "high",
+                "enabled": true,
+                "builtin": true
+              },
+              {
+                "id": "github-token",
+                "pattern": "\\b(?:gh[pousr]_[A-Za-z0-9]{20,255}|github_pat_[A-Za-z0-9_]{20,255})\\b",
+                "flags": "",
+                "severity": "high",
+                "enabled": true,
+                "builtin": true
+              },
+              {
+                "id": "gitlab-token",
+                "pattern": "\\bglpat-[A-Za-z0-9_-]{20,}\\b",
+                "flags": "",
+                "severity": "high",
+                "enabled": true,
+                "builtin": true
+              },
+              {
+                "id": "slack-token",
+                "pattern": "\\bxox[baprs]-[A-Za-z0-9-]{10,}\\b",
+                "flags": "",
+                "severity": "high",
+                "enabled": true,
+                "builtin": true
+              },
+              {
+                "id": "stripe-secret-key",
+                "pattern": "\\bsk_live_[A-Za-z0-9]{16,}\\b",
+                "flags": "",
+                "severity": "high",
+                "enabled": true,
+                "builtin": true
+              },
+              {
+                "id": "openai-api-key",
+                "pattern": "\\bsk-(?:proj-)?[A-Za-z0-9_-]{24,}\\b",
+                "flags": "",
+                "severity": "high",
+                "enabled": true,
+                "builtin": true
+              },
+              {
+                "id": "wechat-app-secret",
+                "pattern": "\\bapp_?secret\\s*[:=]\\s*['\"][0-9a-f]{32}['\"]",
+                "flags": "i",
+                "severity": "high",
+                "enabled": true,
+                "builtin": true
+              },
+              {
+                "id": "jwt",
+                "pattern": "\\beyJ[A-Za-z0-9_-]{8,}\\.[A-Za-z0-9_-]{8,}\\.[A-Za-z0-9_-]{8,}\\b",
+                "flags": "",
+                "severity": "medium",
+                "enabled": true,
+                "builtin": true
+              },
+              {
+                "id": "bearer-token",
+                "pattern": "\\bBearer\\s+[A-Za-z0-9._~+/-]{20,}={0,2}",
+                "flags": "i",
+                "severity": "medium",
+                "enabled": true,
+                "builtin": true
+              },
+              {
+                "id": "secret-assignment",
+                "pattern": "(?:api[_-]?key|client[_-]?secret|secret|token|password|passwd|access[_-]?key)\\s*[:=]\\s*['\"][^'\"]{8,}['\"]",
+                "flags": "i",
+                "severity": "medium",
+                "enabled": true,
+                "builtin": true
+              }
+            ],
+            "saved": true,
+            "command": "rules"
+          },
+          "stdoutSha256": "14dcb894cc64a2e4e6f7e1a09d654ec5be5e2fa850293e825329d038774276cb",
+          "stderrSha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        {
+          "id": "index-rebuild",
+          "state": "passed",
+          "exitCode": 0,
+          "milliseconds": 549,
+          "metrics": {
+            "applications": 2,
+            "packages": 35
+          },
+          "stdoutSha256": "37cc8adc433ec69aa650abf3eb42ac66eae3ae0eb8722d5242f8d976daa318b4",
+          "stderrSha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        {
+          "id": "index-stats",
+          "state": "passed",
+          "exitCode": 0,
+          "milliseconds": 520,
+          "metrics": {
+            "applications": 2,
+            "packages": 35
+          },
+          "stdoutSha256": "9430336aab32491899bb899e831f311af5e1596fd4e400e07079924ff7e1eb6a",
+          "stderrSha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        {
+          "id": "index-browse",
+          "state": "passed",
+          "exitCode": 0,
+          "milliseconds": 496,
+          "metrics": {
+            "applications": 2,
+            "packages": 35
+          },
+          "stdoutSha256": "253b9e0226c71acc8282a9fcaa17910addd4ab7a8e305a98e9ab787d517522b1",
+          "stderrSha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        {
+          "id": "index-packages",
+          "state": "passed",
+          "exitCode": 0,
+          "milliseconds": 489,
+          "metrics": {
+            "applications": 2,
+            "packages": 35
+          },
+          "stdoutSha256": "3d0037339b135d3e62457f3c89b97c10052d541c0e201dd91baabb89962027f8",
+          "stderrSha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        {
+          "id": "search-offline-appid",
+          "state": "passed",
+          "exitCode": 0,
+          "milliseconds": 548,
+          "metrics": {
+            "matched": 1
+          },
+          "stdoutSha256": "4677d3ed3f4c52ef241ca02f071c0c8163db576f036d0218b3ec0bf7918e376b",
+          "stderrSha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        {
+          "id": "search-offline-name",
+          "state": "passed",
+          "exitCode": 0,
+          "milliseconds": 755,
+          "metrics": {
+            "matched": 1
+          },
+          "stdoutSha256": "eccab2c14f0cd4734b522447bc2490c37e4041bcf881d201d1b8b6223fae5721",
+          "stderrSha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        {
+          "id": "app-offline",
+          "state": "passed",
+          "exitCode": 0,
+          "milliseconds": 548,
+          "metrics": {
+            "hostPackages": 34,
+            "runtimeClaimed": false
+          },
+          "stdoutSha256": "658c6e1d558a969d84f6e3c2b38b24fc74e44074357ea0ee0cb83b587fb46e4f",
+          "stderrSha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        {
+          "id": "resources-real-plan",
+          "state": "passed",
+          "exitCode": 0,
+          "milliseconds": 620,
+          "metrics": {
+            "files": 379,
+            "unresolved": 0,
+            "missingSubpackages": 0,
+            "resourcesComplete": false
+          },
+          "stdoutSha256": "e01095ebf018476c1062088a1ca3bf6f22190fbe47513308145f79d010717f84",
+          "stderrSha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        {
+          "id": "route-real-game-config",
+          "state": "passed",
+          "exitCode": 0,
+          "milliseconds": 487,
+          "metrics": {
+            "routes": 0,
+            "subpackages": 28,
+            "runtimeChecked": false
+          },
+          "stdoutSha256": "64f3bb07793fd0fdaed5ce3e793ea3f4f20ed4d7e9e54a1ca12081950a46df3d",
+          "stderrSha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        {
+          "id": "userscript-add",
+          "state": "passed",
+          "exitCode": 0,
+          "milliseconds": 478,
+          "metrics": {
+            "scripts": 1
+          },
+          "stdoutSha256": "3bc41acf12efbb052568f0941d1118989c71db86abd71af18f1ba5deb9950b03",
+          "stderrSha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        {
+          "id": "userscript-update",
+          "state": "passed",
+          "exitCode": 0,
+          "milliseconds": 477,
+          "metrics": {
+            "scripts": 1
+          },
+          "stdoutSha256": "d092581bf7776e18833481eb6d7859357eede19c2145c8862db7c1084d775086",
+          "stderrSha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        {
+          "id": "userscript-disable",
+          "state": "passed",
+          "exitCode": 0,
+          "milliseconds": 482,
+          "metrics": {
+            "scripts": 1
+          },
+          "stdoutSha256": "b8f55136ec1bcf616ef65a1f7aa2a8b36078cd94f48bb439b3d0dc683226a379",
+          "stderrSha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        {
+          "id": "userscript-enable",
+          "state": "passed",
+          "exitCode": 0,
+          "milliseconds": 501,
+          "metrics": {
+            "scripts": 1
+          },
+          "stdoutSha256": "aefc8c77b968c875a54dd36698a81c17ca496318e5bc8ddf6a17eac0a5979c6b",
+          "stderrSha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        {
+          "id": "userscript-list",
+          "state": "passed",
+          "exitCode": 0,
+          "milliseconds": 513,
+          "metrics": {
+            "scripts": 1
+          },
+          "stdoutSha256": "a1959d401cbb5e6f2af551fd8925da0c0fd474c809a383822afdc06aa5b9b7d8",
+          "stderrSha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        {
+          "id": "userscript-get",
+          "state": "passed",
+          "exitCode": 0,
+          "milliseconds": 482,
+          "metrics": {
+            "scripts": 1
+          },
+          "stdoutSha256": "fb71be2085546e62f05731579b82690eb9886be52c3542942fd12058e13af6b4",
+          "stderrSha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        {
+          "id": "doctor-native",
+          "state": "passed",
+          "exitCode": 0,
+          "milliseconds": 475,
+          "metrics": {
+            "checks": 5,
+            "nativeWechatSearch": true
+          },
+          "stdoutSha256": "02c9ae44de8ea34d60416fc65adf56755835bb14d0f92380938cb79378c822bf",
+          "stderrSha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        {
+          "id": "jobs-real-resource-operation",
+          "state": "passed",
+          "exitCode": 0,
+          "milliseconds": 503,
+          "metrics": {
+            "jobs": 1
+          },
+          "stdoutSha256": "df9616e8202e4ea19cc1caf0c2300125b73274befce6a117871bc7b7ff4358c9",
+          "stderrSha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        {
+          "id": "jobs-status",
+          "state": "passed",
+          "exitCode": 0,
+          "milliseconds": 826,
+          "metrics": {
+            "state": "done"
+          },
+          "stdoutSha256": "4c0e1d3d3849644a7212ec6ce703d258a19f70e550b4b92194f38b394b083a13",
+          "stderrSha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        {
+          "id": "diagnostics-real-game-plan",
+          "state": "passed",
+          "exitCode": 0,
+          "milliseconds": 674,
+          "metrics": {
+            "entries": 6,
+            "bytes": 2791,
+            "archiveHashVerified": true,
+            "privatePermissions": true
+          },
+          "stdoutSha256": "2f24c1fa7afc0c2587eb6b39f42277b9f81a62ed2d79c2b19e57aea729a872b8",
+          "stderrSha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        {
+          "id": "diagnostics-refuses-overwrite",
+          "state": "passed",
+          "exitCode": 1,
+          "milliseconds": 501,
+          "metrics": {
+            "expectedRejection": true
+          },
+          "stdoutSha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+          "stderrSha256": "c2379b4ef6a0d1b6f0f5f5cf89c334afd0c4b43455b8cac2dfecdd74fd7bc435"
+        },
+        {
+          "id": "game-cache-real-index-recovery",
+          "state": "passed",
+          "exitCode": 0,
+          "milliseconds": 748,
+          "metrics": {
+            "recoveredFiles": 234,
+            "allRecoveredHashesMatched": true,
+            "skippedEntries": 0
+          },
+          "stdoutSha256": "9d94475f1fca13bbf6046872cfdfb7847119d70b31d44350af8897e3d2708ee5",
+          "stderrSha256": "a69e04500f6d55d70e31e594cb4bc26ac272b26ccbc2433b79e8e13aa7ad4bee"
+        },
+        {
+          "id": "netlog-original-input",
+          "state": "not-applicable",
+          "reason": "Restored game contains no genuine Chromium NetLog export; synthetic logs are not counted as real-game evidence."
+        }
+      ]
+    },
+    "online": {
+      "counts": {
+        "passed": 14,
+        "failed": 2,
+        "not-applicable": 1
+      },
+      "tests": [
+        {
+          "id": "account-stored-status",
+          "state": "passed",
+          "exitCode": 0,
+          "milliseconds": 533,
+          "metrics": {
+            "accountPresent": true
+          },
+          "stdoutSha256": "a8feff0e517b598e26be9dd86c4f0ebec3ee73de1879bd891fd36caf2337d62e",
+          "stderrSha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        {
+          "id": "account-list-isolated",
+          "state": "passed",
+          "exitCode": 0,
+          "milliseconds": 479,
+          "metrics": {
+            "accounts": 1,
+            "selectedPresent": true
+          },
+          "stdoutSha256": "83819a5d520469e7018d1a51bd105a5c5ac929156701d5bf1ecd150453de19e8",
+          "stderrSha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        {
+          "id": "account-select-isolated",
+          "state": "passed",
+          "exitCode": 0,
+          "milliseconds": 516,
+          "metrics": {
+            "selected": true
+          },
+          "stdoutSha256": "0bb19fdc71540c1b3507ef91b635a32867fefc036e14960320ff697af1220661",
+          "stderrSha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        {
+          "id": "app-live-metadata",
+          "state": "passed",
+          "exitCode": 0,
+          "milliseconds": 1189,
+          "metrics": {
+            "targetMatched": true,
+            "usernameAvailable": true
+          },
+          "stdoutSha256": "69aeb98adefff54ade86a1f501c187f6d29e515287f3100bd9fd77a38030db9d",
+          "stderrSha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        {
+          "id": "app-live-original-id",
+          "state": "passed",
+          "exitCode": 0,
+          "milliseconds": 1280,
+          "metrics": {
+            "originalIdResolvedToGame": true
+          },
+          "stdoutSha256": "69aeb98adefff54ade86a1f501c187f6d29e515287f3100bd9fd77a38030db9d",
+          "stderrSha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        {
+          "id": "search-live-wechat",
+          "state": "passed",
+          "exitCode": 0,
+          "milliseconds": 2055,
+          "metrics": {
+            "items": 5,
+            "sampleFound": true,
+            "cached": false
+          },
+          "stdoutSha256": "33ced21cae7dbbd74fa3bb9103237ab047a5c8eeb418d3261b22e1d14e86e239",
+          "stderrSha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        {
+          "id": "search-cache-wechat",
+          "state": "passed",
+          "exitCode": 0,
+          "milliseconds": 485,
+          "metrics": {
+            "cached": true
+          },
+          "stdoutSha256": "8add8b9dff70c68249dc1f632cf596b4e6c26d5e6b3fc461440ee270f29a30f3",
+          "stderrSha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        {
+          "id": "search-live-yyb",
+          "state": "passed",
+          "exitCode": 0,
+          "milliseconds": 2125,
+          "metrics": {
+            "items": 7,
+            "sampleFound": true,
+            "cached": false
+          },
+          "stdoutSha256": "fe68556b84fecc4a4ff59d92b01838c4681be67c0ff211c8343c4a80cf056bf6",
+          "stderrSha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        {
+          "id": "search-cache-yyb",
+          "state": "passed",
+          "exitCode": 0,
+          "milliseconds": 1526,
+          "metrics": {
+            "cached": true
+          },
+          "stdoutSha256": "40621bc9e649c4b627d1e5019c8d784d4c3da8714c16f9c055b8de299346fca0",
+          "stderrSha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        {
+          "id": "download-live-all-platform-and-resources",
+          "state": "failed",
+          "exitCode": 1,
+          "milliseconds": 195710,
+          "reason": "command-or-assertion-failed",
+          "stdoutSha256": "57f36a758b58a2fe2219e580e26dc72f891d9827684a6f41e10f30d61d1e48c9",
+          "stderrSha256": "d91bfc7b14ea448920e39a237d622d0b6f34e049d68e889cb20a3ccbe29138ff"
+        },
+        {
+          "id": "download-live-verified-resume",
+          "state": "failed",
+          "exitCode": 1,
+          "milliseconds": 164059,
+          "reason": "command-or-assertion-failed",
+          "stdoutSha256": "f0f696d46523f2df6bc1e6f225a2bbd2f7d7398e6c5ed6907e7b1f1683dd2961",
+          "stderrSha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        {
+          "id": "download-mismatched-resume-rejected",
+          "state": "passed",
+          "exitCode": 1,
+          "milliseconds": 633,
+          "metrics": {
+            "expectedRejection": true
+          },
+          "stdoutSha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+          "stderrSha256": "7fa5d4097826c3b3492e3021d68ef05eb12fda8d080874a932acae6c7570e9d5"
+        },
+        {
+          "id": "resources-live-missing-native-repair",
+          "state": "passed",
+          "exitCode": 0,
+          "milliseconds": 1518,
+          "metrics": {
+            "downloaded": 1,
+            "existing": 378,
+            "nativeBytesMatched": true
+          },
+          "stdoutSha256": "9d803dea5cf41c97d1f7e7bfab5bd5bdf590e84c17f775fcbc7a641588fe5c70",
+          "stderrSha256": "7a980879372cf1d5d031b00e46d325860c3ff280fe67496f7d83950b1642daf5"
+        },
+        {
+          "id": "account-delete-isolated-requires-confirmation",
+          "state": "passed",
+          "exitCode": 1,
+          "milliseconds": 665,
+          "metrics": {
+            "expectedRejection": true
+          },
+          "stdoutSha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+          "stderrSha256": "451b485e0e54a38253b479ccc976272beb2210cf6fe28190f6c103a631df0bd7"
+        },
+        {
+          "id": "account-delete-isolated-confirmed",
+          "state": "passed",
+          "exitCode": 0,
+          "milliseconds": 631,
+          "metrics": {
+            "isolatedAccountDeleted": true
+          },
+          "stdoutSha256": "05ab83007030ea9037bb5542d6f0ccd8195a61e568f94032273f81a23702a4ad",
+          "stderrSha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        {
+          "id": "account-deleted-copy-empty",
+          "state": "passed",
+          "exitCode": 0,
+          "milliseconds": 592,
+          "metrics": {
+            "deletedIdentityAbsent": true
+          },
+          "stdoutSha256": "880f5b4f0ea1e799994233b7b98a3bf0c77cb34f9c5e843491f7657283bb8d49",
+          "stderrSha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        {
+          "id": "login-new-scan-confirmation",
+          "state": "not-applicable",
+          "reason": "Existing independent QR authorization used. Issuing/confirming a NEW QR login requires a separate user scan and is not claimed as retested."
+        }
+      ],
+      "note": "Initial explicit version=6 run: download/resume failed. Later default version=0 retrieval succeeded; pinned-version protocol is not fixed."
+    },
+    "download-latest": {
+      "counts": {
+        "passed": 5
+      },
+      "tests": [
+        {
+          "id": "download-live-all-platform-and-resources",
+          "state": "passed",
+          "exitCode": 0,
+          "milliseconds": 67613,
+          "metrics": {
+            "packages": 36,
+            "failed": 0,
+            "complete": true,
+            "resources": 379,
+            "missingSubpackages": 0
+          },
+          "stdoutSha256": "737f7f1cbbb2642773590735a66b75e804cac355820f1626fc8bb1aa8fb1fa52",
+          "stderrSha256": "1d616409093c41e57f3eba53d77058a99492554917990be57c0f4d880884b00a"
+        },
+        {
+          "id": "download-live-verified-resume",
+          "state": "passed",
+          "exitCode": 0,
+          "milliseconds": 10284,
+          "metrics": {
+            "packages": 36,
+            "reused": 36,
+            "newlyDownloaded": 0,
+            "complete": true
+          },
+          "stdoutSha256": "506fee4c1c8553c8045120998504e7d8ae849f3c2bcb7b1c81de3881591fa153",
+          "stderrSha256": "c476055c899c8f550bc39f5cad02fa7c441c3a727c1c28cd4547e2556b7e92ee"
+        },
+        {
+          "id": "download-live-corruption-repair",
+          "state": "passed",
+          "exitCode": 0,
+          "milliseconds": 9745,
+          "metrics": {
+            "repairedArtifactHashMatched": true,
+            "reused": 35,
+            "newlyDownloaded": 1
+          },
+          "stdoutSha256": "858bffc52c04e16c6979a8adba5adf280f492b8670ecc2d13955bbdd78c84985",
+          "stderrSha256": "c476055c899c8f550bc39f5cad02fa7c441c3a727c1c28cd4547e2556b7e92ee"
+        },
+        {
+          "id": "download-batch-real-game-resume",
+          "state": "passed",
+          "exitCode": 0,
+          "milliseconds": 9856,
+          "metrics": {
+            "requested": 1,
+            "processed": 1,
+            "duplicateInputDeduplicated": true,
+            "reused": 36
+          },
+          "stdoutSha256": "d1dc7709b4a5c4e96b2895f5043cbf091d0d45a6b173192b64ff103b0b50b160",
+          "stderrSha256": "c476055c899c8f550bc39f5cad02fa7c441c3a727c1c28cd4547e2556b7e92ee"
+        },
+        {
+          "id": "download-mismatched-resume-rejected",
+          "state": "passed",
+          "exitCode": 1,
+          "milliseconds": 650,
+          "metrics": {
+            "expectedRejection": true
+          },
+          "stdoutSha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+          "stderrSha256": "7fa5d4097826c3b3492e3021d68ef05eb12fda8d080874a932acae6c7570e9d5"
+        }
+      ]
+    },
+    "runtime": {
+      "counts": {
+        "passed": 10,
+        "not-applicable": 5,
+        "blocked": 8
+      },
+      "tests": [
+        {
+          "id": "runtime-real-game-status",
+          "state": "passed",
+          "exitCode": 0,
+          "milliseconds": 2304,
+          "metrics": {
+            "ready": true,
+            "protocol": "devtools-game",
+            "sdk": "3.6.6"
+          },
+          "stdoutSha256": "496eb6cf3c26f66c9efc09b55692030e4d84c1ad5d3d7f6d246991d50ff1233d",
+          "stderrSha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        {
+          "id": "cdp-real-game-evaluation",
+          "state": "passed",
+          "exitCode": 0,
+          "milliseconds": 3067,
+          "metrics": {
+            "hasWx": true,
+            "hasRequest": true,
+            "hasCloud": true,
+            "hasPages": false,
+            "hasFetch": false,
+            "observerAbsent": true
+          },
+          "stdoutSha256": "27050c60c1058f0a78330ee1f85a401fc4971580e3a47ff4d98032c4dbfa8c46",
+          "stderrSha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        {
+          "id": "cdp-real-game-eval-confirmation",
+          "state": "passed",
+          "exitCode": 1,
+          "milliseconds": 991,
+          "metrics": {
+            "expectedRejection": true
+          },
+          "stdoutSha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+          "stderrSha256": "661ce28fc236c2518a8d6181b5c67beb51f41105c0d793bc02b6c8c6497945c1"
+        },
+        {
+          "id": "userscript-real-game-add",
+          "state": "passed",
+          "exitCode": 0,
+          "milliseconds": 1011,
+          "metrics": {
+            "added": true
+          },
+          "stdoutSha256": "3bc41acf12efbb052568f0941d1118989c71db86abd71af18f1ba5deb9950b03",
+          "stderrSha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        {
+          "id": "userscript-real-game-run",
+          "state": "passed",
+          "exitCode": 0,
+          "milliseconds": 1315,
+          "metrics": {
+            "executedInRealGame": true,
+            "wxAvailable": true
+          },
+          "stdoutSha256": "25821300411d7c53ded06099365f9d51cf0b1968a7ae68dc4a1a6661bafce8f4",
+          "stderrSha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        {
+          "id": "capture-real-static-get-replay",
+          "state": "passed",
+          "exitCode": 0,
+          "milliseconds": 706,
+          "metrics": {
+            "status": 200,
+            "staticResourceOnly": true,
+            "noBusinessReplay": true
+          },
+          "stdoutSha256": "348cdf6f1f422f2b485ef69bc28080366297452717fc9a7be912ce80554bc935",
+          "stderrSha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        {
+          "id": "capture-real-wxapi-static-download",
+          "state": "passed",
+          "exitCode": 0,
+          "milliseconds": 9267,
+          "metrics": {
+            "records": 1,
+            "realRequestObserved": true,
+            "cleanupConfirmed": true
+          },
+          "stdoutSha256": "d0208c59020bb147f20d58214b202b33fd6973d03f9841816007daac1148a216",
+          "stderrSha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        {
+          "id": "capture-real-wxapi-cleanup",
+          "state": "passed",
+          "exitCode": 0,
+          "milliseconds": 1961,
+          "metrics": {
+            "observerRemoved": true
+          },
+          "stdoutSha256": "985cd7ac294da9899edc255a0c6b7869c2d32949be8a971772cd11e9d23034cc",
+          "stderrSha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        {
+          "id": "capture-real-cloud-install-and-cleanup",
+          "state": "passed",
+          "exitCode": 0,
+          "milliseconds": 3869,
+          "metrics": {
+            "hookedMethods": 1,
+            "observedCalls": 0,
+            "noCloudFunctionInvoked": true,
+            "cleanupConfirmed": true
+          },
+          "stdoutSha256": "fbdb2119136f96764a0d87635af4f81d0d6f921e58276e8978053d0fd38e8dc6",
+          "stderrSha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        {
+          "id": "route-runtime-list",
+          "state": "not-applicable",
+          "reason": "This actual mini-game declares zero pages. A surrogate mini-program route is not counted as game evidence."
+        },
+        {
+          "id": "route-navigate",
+          "state": "not-applicable",
+          "reason": "This actual mini-game declares zero pages. A surrogate mini-program route is not counted as game evidence."
+        },
+        {
+          "id": "route-guard",
+          "state": "not-applicable",
+          "reason": "This actual mini-game declares zero pages. A surrogate mini-program route is not counted as game evidence."
+        },
+        {
+          "id": "capture-cloud-business-replay",
+          "state": "not-applicable",
+          "reason": "User scope excludes proactive game business requests; no cloud writes or unknown cloud functions invoked."
+        },
+        {
+          "id": "cdp-real-game-protocols",
+          "state": "blocked",
+          "exitCode": 1,
+          "reason": "timeout",
+          "stdoutSha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+          "stderrSha256": "4c6c88beccc02ea35f5a6a22f2a2ea99b7035d8a1e074dc44308c8008d256825"
+        },
+        {
+          "id": "cdp-real-game-console",
+          "state": "blocked",
+          "exitCode": 1,
+          "reason": "timeout",
+          "stdoutSha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+          "stderrSha256": "4c6c88beccc02ea35f5a6a22f2a2ea99b7035d8a1e074dc44308c8008d256825"
+        },
+        {
+          "id": "cdp-real-game-scripts",
+          "state": "blocked",
+          "exitCode": 1,
+          "reason": "timeout",
+          "stdoutSha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+          "stderrSha256": "4c6c88beccc02ea35f5a6a22f2a2ea99b7035d8a1e074dc44308c8008d256825"
+        },
+        {
+          "id": "cdp-real-game-events",
+          "state": "blocked",
+          "exitCode": 1,
+          "reason": "timeout",
+          "stdoutSha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+          "stderrSha256": "4c6c88beccc02ea35f5a6a22f2a2ea99b7035d8a1e074dc44308c8008d256825"
+        },
+        {
+          "id": "network-real-game-capture",
+          "state": "blocked",
+          "exitCode": 1,
+          "reason": "timeout",
+          "stdoutSha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+          "stderrSha256": "4c6c88beccc02ea35f5a6a22f2a2ea99b7035d8a1e074dc44308c8008d256825"
+        },
+        {
+          "id": "network-real-game-intercept",
+          "state": "blocked",
+          "exitCode": 1,
+          "reason": "timeout",
+          "stdoutSha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+          "stderrSha256": "4c6c88beccc02ea35f5a6a22f2a2ea99b7035d8a1e074dc44308c8008d256825"
+        },
+        {
+          "id": "cdp-real-game-source",
+          "state": "blocked",
+          "reason": "No script IDs were exposed by the real game CDP bridge; no invented script/URL used."
+        },
+        {
+          "id": "cdp-real-game-breakpoint",
+          "state": "blocked",
+          "reason": "No script IDs were exposed by the real game CDP bridge; no invented script/URL used."
+        },
+        {
+          "id": "network-fetch-replay",
+          "state": "not-applicable",
+          "reason": "Game supplies wx.request, not a verified fetch-based business endpoint; actual static GET replay is tested through capture replay."
+        },
+        {
+          "id": "userscript-remove-real-test",
+          "state": "passed",
+          "exitCode": 0,
+          "milliseconds": 3686,
+          "metrics": {
+            "removed": true
+          },
+          "stdoutSha256": "ce908598f57f7a2cdb4988725f97f7d495775ec0889f5a194968e17fa3ae1343",
+          "stderrSha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        }
+      ]
+    },
+    "verify": {
+      "counts": {
+        "passed": 1
+      },
+      "tests": [
+        {
+          "id": "original-game-and-credentials-unchanged",
+          "state": "passed",
+          "metrics": {
+            "contentSizesAndPermissionsMatched": true
+          }
+        }
+      ]
+    }
+  },
+  "supplemental": {
+    "plugin-recovery": {
+      "exitCode": 0,
+      "stdoutSha256": "c08578ffebaaabe48f415ff9d0c71c037b477611aa87ea42c31acb7bad40c1c4",
+      "stderrSha256": "c55167deaa24855d35e047548d5679941842a36f56c2c7e96958542d1d4b8298",
+      "originalGameReadOnly": true,
+      "usesMockService": false,
+      "aliases": [
+        {
+          "path": "__plugin__/@swc/runtime/_instanceof.js",
+          "bytesMatchRootHelper": true
+        },
+        {
+          "path": "__plugin__/@swc/runtime/_type_of.js",
+          "bytesMatchRootHelper": true
+        }
+      ],
+      "passed": true
+    },
+    "runtime-close": {
+      "usesMockService": false,
+      "projectScoped": true,
+      "officialStartExitCode": 0,
+      "closeExitCode": 0,
+      "closed": true,
+      "cleanupConfirmed": true,
+      "automationPortReleased": true,
+      "passed": true
+    },
+    "startup-confirmation": {
+      "schemaVersion": 1,
+      "usesMockService": false,
+      "actualGame": true,
+      "userConfirmedEnteredGame": true,
+      "confirmationDate": "2026-12-05",
+      "noPurchaseOrBusinessReplay": true,
+      "isolatedProjectOnly": true,
+      "urlCheckDisabledInCopyOnly": true,
+      "originalAppidUnchanged": true
+    },
+    "runtime-scene": {
+      "usesMockService": false,
+      "action": "game-dumpUI",
+      "readOnly": true,
+      "status": 17,
+      "valueType": "object",
+      "sceneInspectionAvailable": false,
+      "fullGameStartupVerified": false
+    },
+    "runtime-launch": {
+      "ok": true,
+      "ready": true,
+      "automationConnected": true,
+      "protocol": "devtools-game",
+      "cleanupConfirmed": true,
+      "automationPortReleased": true,
+      "foregroundLifetimeSeconds": 120
+    },
+    "runtime-second-launch": {
+      "ok": true,
+      "ready": true,
+      "automationConnected": true,
+      "protocol": "devtools-game",
+      "cleanupConfirmed": true,
+      "automationPortReleased": true,
+      "foregroundLifetimeSeconds": 300
+    },
+    "preparation": {
+      "usesMockService": false,
+      "source": "same-original-game-and-authorized-account",
+      "independentCopies": true,
+      "compilerHelpersRestored": 2,
+      "baselineVerificationPassed": true
+    }
+  },
+  "developmentChecks": {
+    "typecheck": "passed",
+    "regression": {
+      "tests": 75,
+      "passed": 75,
+      "failed": 0
+    },
+    "productionAudit": {
+      "info": 0,
+      "low": 0,
+      "moderate": 0,
+      "high": 0,
+      "critical": 0,
+      "total": 0
+    },
+    "format": "passed",
+    "diffWhitespace": "passed",
+    "packDryRun": {
+      "passed": true,
+      "files": 13,
+      "privateFilesIncluded": false
+    }
+  },
+  "cleanup": {
+    "privateWorkspacesRemoved": true,
+    "automationPortReleased": true,
+    "originalGameAndCredentialFilesUnchanged": true,
+    "privateWorkspacesRemovedCount": 2,
+    "temporaryGameDownloadAndAccountCopiesRemoved": true
+  }
+}

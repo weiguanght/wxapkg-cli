@@ -24,6 +24,7 @@ function print(result: any, json: boolean): void {
       process.stdout.write(`${item.appid}\t${item.name}\t${item.packages?.length ?? '-'} package(s)\n`)
   if (result.command === 'app') {
     process.stdout.write(`${result.appid || '-'}\t${result.profile?.name || result.local?.name || '-'}\n`)
+    if (result.listing) process.stdout.write(`yyb-listing: ${result.listing.state}\n`)
     for (const item of result.local?.packages || []) process.stdout.write(`${item.version ?? '-'}\t${item.path}\n`)
   }
   if (result.command === 'doctor')
@@ -191,6 +192,38 @@ export async function runToolkit(command: string, args: string[], options: any):
     if (profile && APP_ID.test(id) && profile.appid !== id)
       throw new Error('Backend returned a different application identity')
     const appid = profile?.appid || id
+    let listing: any = null
+    if (options.listing) {
+      const capabilities = await client.capabilities()
+      if (!capabilities.catalogDetail)
+        throw new Error('Listing check requires the catalog-detail component patch; no search-based fallback')
+      const raw = await client.catalogDetail(appid)
+      if (
+        raw.appid !== appid ||
+        !['listed', 'not-listed'].includes(raw.state) ||
+        typeof raw.listed !== 'boolean' ||
+        raw.listed !== (raw.state === 'listed')
+      )
+        throw new Error('Invalid listing result; cannot conclude listed or not-listed')
+      if (
+        typeof raw.catalogPresent !== 'boolean' ||
+        (raw.catalogPresent
+          ? !Number.isSafeInteger(raw.status) || !Number.isSafeInteger(raw.gameType)
+          : raw.status !== null || raw.gameType !== null) ||
+        raw.listed !== (raw.catalogPresent && raw.status === 1 && [2, 3].includes(raw.gameType))
+      )
+        throw new Error('Listing detail does not prove consistent app status/type')
+      listing = {
+        source: 'yyb-detail',
+        state: raw.state,
+        listed: raw.listed,
+        catalogPresent: raw.catalogPresent === true,
+        status: Number.isSafeInteger(raw.status) ? raw.status : null,
+        gameType: Number.isSafeInteger(raw.gameType) ? raw.gameType : null,
+        checkedAt: new Date().toISOString(),
+        runtimeChecked: false,
+      }
+    }
     let catalog: ReturnType<typeof buildCatalog> | null = null
     if (options.directory) catalog = buildCatalog(options.directory, options.depth)
     else if (fs.existsSync(path.join(cliHome(), 'catalog.json'))) catalog = loadCatalog()
@@ -200,7 +233,8 @@ export async function runToolkit(command: string, args: string[], options: any):
       local: catalog?.items.find((item) => item.appid === appid) || null,
       localIndexChecked: Boolean(catalog),
       remoteChecked: Boolean(options.remote),
-      listingChecked: false,
+      listingChecked: Boolean(listing),
+      listing,
       runtimeChecked: false,
       note: 'Package paths and numeric-directory versions are local observations, not completeness, store-listing or runtime validation.',
     }
@@ -233,6 +267,11 @@ export async function runToolkit(command: string, args: string[], options: any):
         name: 'extended-component',
         state: capabilities.accountManagement && capabilities.catalogSearch ? 'ready' : 'warning',
         note: 'Account/search extensions require the bundled native patch',
+      })
+      checks.push({
+        name: 'application-store-listing',
+        state: capabilities.catalogDetail ? 'ready' : 'warning',
+        note: 'Exact listing check requires the incremental catalog-detail patch; not a login or runtime probe',
       })
       checks.push({
         name: 'native-wechat-search',

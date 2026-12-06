@@ -376,3 +376,16 @@ test('cache index failures are concise and do not corrupt JSON stdout', () =>
     assert.equal(JSON.parse(scan.stdout).gameCacheCount, 0)
     assert.match(scan.stderr, /Skipping.*Invalid game cache index/)
   }))
+
+test('scan recognizes downloaded renamed main/sub/plugin archives by bounded indexes', () =>
+  withWorkspace((root) => {
+    fixture(root, 'wx0123456789abcdef___APP___t4.wxapkg', { '/game.js': 'main', '/app-config.json': '{}' })
+    fixture(root, 'wx0123456789abcdef_t22.wxapkg', { '/game.js': 'full', '/app-config.json': '{}' })
+    fixture(root, 'wx0123456789abcdef_subpackages__battle_t4.wxapkg', { '/game.js': 'sub' })
+    fixture(root, 'wxabcdef0123456789_t6.wxapkg', { '/plugin.json': '{}', '/plugin.js': 'plugin' })
+    const all = JSON.parse(succeed(cli(root, 'scan', '--json', root)))
+    assert.equal(all.packages.filter((p: any) => p.package === 'main').length, 2)
+    assert.equal(all.packages.filter((p: any) => p.package === 'sub').length, 1)
+    assert.equal(all.packages.filter((p: any) => p.package === 'other').length, 1)
+    assert.equal(JSON.parse(succeed(cli(root, 'scan', '--main-only', '--json', root))).count, 2)
+  }))

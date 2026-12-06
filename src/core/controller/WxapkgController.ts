@@ -21,6 +21,8 @@ import { basename, dirname, join, parse, relative } from 'node:path'
 import { assertOutputFile, isWithin, resolveOutputDirectory } from '@utils/outputPaths'
 import { GameCache, GameCacheFile } from '@core/extractor/GameCacheExtractor'
 import { cacheAppId } from '@utils/cacheInputs'
+import { pluginHelperAliases } from '@core/parser/wxapkg/PluginHelpers'
+import { ProgressCallback } from '@utils/progress'
 
 export class WxapkgError extends BaseError {}
 export type ParsersKey = TraverseVisitorKeys | 'WxmlParserV1'
@@ -35,6 +37,7 @@ export interface WxapkgControllerOptions {
   wxAppId?: string
   mainSaveDir?: ProduciblePath
   gameCaches?: GameCache[]
+  onProgress?: ProgressCallback
 }
 interface SetAppOptions {
   viewSource?: string
@@ -118,8 +121,8 @@ export class WxapkgDecompiler extends BaseLogger {
   setExtractorWxAppId(appid: string) {
     this.extractor.setWxAppId(appid)
   }
-  extract(rawOnly: boolean) {
-    this.extractor.extract(false, rawOnly)
+  extract(rawOnly: boolean, progress?: (completed: number, total: number) => void) {
+    this.extractor.extract(false, rawOnly, progress)
   }
   extractorSave(): void {
     this.extractor.save()
@@ -302,6 +305,7 @@ export class WxapkgDecompiler extends BaseLogger {
 }
 
 export class WxapkgController extends BaseLogger {
+  private readonly onProgress?: ProgressCallback
   private readonly decompilers: WxapkgDecompiler[]
   private readonly mainSaveDir: PathController
   private outputs: Array<{ path: string; clear: boolean }>
@@ -319,6 +323,7 @@ export class WxapkgController extends BaseLogger {
     else if (v && typeof v === 'object' && 'wxapkgList' in v) Object.assign(options, v)
     else options.wxapkgList = [v as ProduciblePath]
     const { wxapkgList, mainSaveDir, wxAppId, gameCaches = [] } = options
+    this.onProgress = options.onProgress
     this.gameCaches = gameCaches
     if (mainSaveDir) this.mainSaveDir = PathController.make(mainSaveDir)
     if (!wxapkgList.length && !gameCaches.length) WxapkgError.throw(`No wxapkg or gamecaches available`)
@@ -390,6 +395,8 @@ export class WxapkgController extends BaseLogger {
       this.logger.warn('No task to traverse')
       return
     }
+    let completed = 0
+    this.onProgress?.({ phase: 'parse', completed, total: tasks.length })
     for (const { decompiler, visitors, source } of tasks) {
       const exposed = createExposed()
       const parsers = new Set<(typeof decompiler.parsers)[ParsersKey]>()
@@ -411,6 +418,7 @@ export class WxapkgController extends BaseLogger {
       }
       for (const parser of parsers) pending.push(parser.parse(exposed.observable()))
       if (parsers.size) await Promise.all([...pending, exposed.startTraverse(source)])
+      this.onProgress?.({ phase: 'parse', completed: ++completed, total: tasks.length })
     }
   }
 
@@ -437,7 +445,17 @@ export class WxapkgController extends BaseLogger {
 
   async run(): Promise<PathController> {
     const isParse = getConfig('WXParse')
-    this.decompilers.forEach((d) => d.extract(!isParse))
+    this.decompilers.forEach((d, index) =>
+      d.extract(!isParse, (completed, total) =>
+        this.onProgress?.({
+          phase: 'extract',
+          completed,
+          total,
+          packageIndex: index + 1,
+          packageTotal: this.decompilers.length,
+        }),
+      ),
+    )
     const mains = isParse ? this.decompilers.filter((d) => d.isMainPackage) : []
     if (mains.length > 1) WxapkgError.throw('There can only be one main package')
     const main = mains[0]
@@ -465,14 +483,24 @@ export class WxapkgController extends BaseLogger {
     if (isParse) {
       await this.invokeTraverseWorker()
       this.decompilers.forEach((d) => d.save())
+      for (const root of new Set(this.decompilers.filter((d) => !d.isFramework).map((d) => d.saveDir.abspath))) {
+        const store = getSaveController()
+        const files = new Map(
+          store.find(root).map((item) => [relative(root, item.key).split('\\').join('/'), item.buffer]),
+        )
+        for (const [name, buffer] of pluginHelperAliases(files)) store.set(join(root, name), buffer)
+      }
     }
     this.prepareOutput()
-    await flashDisk()
+    await flashDisk(this.onProgress)
     // Copy cached resources verbatim: --format only applies to package source.
+    let cached = 0
+    this.onProgress?.({ phase: 'cache', completed: cached, total: this.cacheFiles.length })
     for (const file of this.cacheFiles) {
       assertOutputFile(file.root, file.target)
       mkdirSync(dirname(file.target), { recursive: true })
       copyFileSync(file.source, file.target)
+      this.onProgress?.({ phase: 'cache', completed: ++cached, total: this.cacheFiles.length })
     }
     if (this.cacheFiles.length) this.logger.info(`Recovered ${this.cacheFiles.length} cached resource file(s)`)
     const result = main || this.decompilers.find((item) => !item.isFramework)

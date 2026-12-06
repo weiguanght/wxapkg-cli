@@ -2,8 +2,8 @@ import fs from 'node:fs'
 import { spawnSync } from 'node:child_process'
 import { getTargets } from './CdpClient'
 
-export async function discoverRuntime(probe = false) {
-  const processes: Array<{ pid: number; executable: string; loopbackPorts: number[] }> = []
+export async function discoverRuntime(probe = false, includeDevtools = false) {
+  const processes: Array<{ pid: number; executable: string; host: string; loopbackPorts: number[] }> = []
   if (process.platform === 'darwin') {
     // comm deliberately excludes argv: process arguments can contain tickets and private paths.
     const result = spawnSync('/bin/ps', ['-axo', 'pid=,comm='], {
@@ -14,11 +14,18 @@ export async function discoverRuntime(probe = false) {
     for (const line of result.stdout?.split('\n') || []) {
       const match = line.match(/^\s*(\d+)\s+(.+)$/),
         name = match?.[2].split('/').pop()
-      if (
-        match &&
-        ['WeChat', 'WeChatAppEx', 'WeApp', 'WeChatAppEx Helper', 'WeChatAppEx Helper (Renderer)'].includes(name)
+      const wechat = ['WeChat', 'WeChatAppEx', 'WeApp', 'WeChatAppEx Helper', 'WeChatAppEx Helper (Renderer)'].includes(
+        name,
       )
-        processes.push({ pid: Number(match[1]), executable: name, loopbackPorts: [] })
+      const devtools =
+        includeDevtools && /\/wechatwebdevtools(?:beta|nightly)?\.app\/Contents\//i.test(match?.[2] || '')
+      if (match && (wechat || devtools))
+        processes.push({
+          pid: Number(match[1]),
+          executable: name,
+          host: devtools ? 'official-devtools' : 'wechat-client',
+          loopbackPorts: [],
+        })
     }
     const sockets = spawnSync('/usr/sbin/lsof', ['-nP', '-iTCP', '-sTCP:LISTEN', '-Fpn'], {
       encoding: 'utf8',
@@ -55,6 +62,6 @@ export async function discoverRuntime(probe = false) {
     endpoints,
     probed: probe,
     standaloneHostImplemented: false,
-    note: 'Read-only discovery. Listening ports are not CDP evidence unless probed successfully. No client flags, binary patches, keys or chat data are read or changed.',
+    note: 'Read-only discovery. Listening ports are not CDP evidence unless probed successfully. Include official DevTools explicitly with --include-devtools. No client flags, binary patches, keys or chat data are read or changed.',
   }
 }

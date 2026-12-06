@@ -6,6 +6,8 @@ import { outputConfig } from '@/cli/outputConfig'
 import { parseDepth } from '@/cli/depth'
 import { cacheAppId, discoverCacheInputs, warnSkipped } from '@utils/cacheInputs'
 import { readGameCache } from '@core/extractor/GameCacheExtractor'
+import { indexPackageType } from '@utils/wxapkgIndex'
+import { WxapkgType } from '@/enum'
 
 type ScanItem = {
   path: string
@@ -34,10 +36,24 @@ export function defaultScanRoot(): string {
 function toItem(filePath: string): ScanItem {
   const stat = fs.statSync(filePath)
   const name = path.basename(filePath).toLowerCase()
+  const type = /^wx[a-f\d]{16}(?:_.+)?\.wxapkg$/i.test(name) ? indexPackageType(filePath) : null
+  const main = [WxapkgType.GAME, WxapkgType.APP_V1, WxapkgType.APP_V2, WxapkgType.APP_V3, WxapkgType.APP_V4]
+  const sub = [WxapkgType.GAME_SUBPACKAGE, WxapkgType.APP_SUBPACKAGE_V1, WxapkgType.APP_SUBPACKAGE_V2]
+  const classification = type
+    ? main.includes(type)
+      ? 'main'
+      : sub.includes(type)
+      ? 'sub'
+      : 'other'
+    : MAIN_PACKAGE_NAMES.has(name) || /(?:^|_)__app__(?:_t\d+)?\.wxapkg$/i.test(name)
+    ? 'main'
+    : name.includes('sub')
+    ? 'sub'
+    : 'other'
   return {
     path: path.resolve(filePath),
     appid: cacheAppId(filePath),
-    package: MAIN_PACKAGE_NAMES.has(name) ? 'main' : name.includes('sub') ? 'sub' : 'other',
+    package: classification,
     size: stat.size,
     modified: new Date(stat.mtimeMs).toISOString(),
   }

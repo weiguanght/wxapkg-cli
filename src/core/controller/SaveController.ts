@@ -4,6 +4,7 @@ import { info } from '@utils/colors'
 import { WxapkgKeyFile } from '@/enum'
 import { checkSupport, reformat } from '@utils/reformat'
 import { sep } from 'node:path'
+import { ProgressCallback } from '@utils/progress'
 
 export type SaveAble = string | Buffer | object
 export interface SaveAbleItem {
@@ -125,10 +126,12 @@ export class SaveController extends BaseLogger {
     type && this.logger.debug(`File ${type} save to ${ctrl.logpath}`)
     return retPromise
   }
-  async flashDisk() {
+  async flashDisk(onProgress?: ProgressCallback) {
     if (SaveController.isSafeMode) return
     this.logger.debug('Flashing disk...')
     const paths = this.keys
+    let completed = 0
+    onProgress?.({ phase: 'write', completed, total: paths.length })
     for (let i = 0; i < paths.length; i += 32) {
       await Promise.all(
         paths.slice(i, i + 32).map(async (path) => {
@@ -137,6 +140,7 @@ export class SaveController extends BaseLogger {
             buffer = reformat(path, saveAble2String(buffer))
           }
           await this.saveFile(path, buffer)
+          onProgress?.({ phase: 'write', completed: ++completed, total: paths.length })
         }),
       )
     }
@@ -157,8 +161,8 @@ export class SaveController extends BaseLogger {
   }
 }
 
-export async function flashDisk() {
-  await getSaveController().flashDisk()
+export async function flashDisk(onProgress?: ProgressCallback) {
+  await getSaveController().flashDisk(onProgress)
 }
 
 export function findBuffer(path: ProduciblePath): SaveAbleItem[] {
